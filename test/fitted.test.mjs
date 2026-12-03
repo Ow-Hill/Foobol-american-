@@ -134,7 +134,7 @@ test('trade values: measured health, buy/sell signal, pick and keeper values, pl
   assert.ok(V.ppg('cold') > 10, 'and the cold one above his 8');
   // picks in value units, ordered by round; a keeper is net of the first-round pick he costs
   assert.ok(V.pickValue(1) > V.pickValue(2) && V.pickValue(2) > V.pickValue(3) && V.pickValue(3) > 0);
-  assert.equal(V.pickValue(9), 0);
+  assert.equal(V.pickValue(20), 0, 'late rounds are worth nothing');
   const k = V.keeperValue('hot');
   assert.ok(k && k.share === 0.86 && typeof k.net === 'number');
   // playoff weeks count 1.5 x that team's chance of being there

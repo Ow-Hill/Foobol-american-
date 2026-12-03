@@ -9,11 +9,39 @@ A live roster-management dashboard for the Sleeper league **James Cook Lovers**.
 ```bash
 cd Foobol-american-
 node server.js        # Node 18+, no dependencies
-npm test              # 162 tests
+npm test              # 241 tests
 # open http://localhost:4321
 ```
 
 Change the league, your Sleeper username or the port in `config.json` (a `PORT` environment variable wins over it).
+
+## Several leagues, redraft or dynasty
+
+The **League** menu in the top bar (top of the menu drawer on a phone) switches between every Sleeper
+league your `username` is in this season, found automatically. The home league (`leagueId`) keeps the
+alerts, the calls log and the background refresh; other leagues load when you open them. To add a
+league you are not in, or to pin your team or mode, list it in `config.json`:
+
+```json
+"leagues": [{ "id": "123456789012345678", "rosterId": 3, "name": "Work league", "mode": "dynasty" }],
+"discoverLeagues": true
+```
+
+The **Mode** menu picks how players are valued, remembered per league (default: dynasty for a Sleeper
+dynasty league, redraft for redraft and keeper leagues):
+
+* **Redraft:** a player is worth his rest of this season (the value below). Age never matters.
+* **Dynasty:** this season plus the next three. Each later season keeps the share of value players of
+  that position and age kept in this league's history (E15), chained year to year and a fifth less per
+  year of waiting; first- and second-year players do not regress; the trade market's dynasty value gets
+  30% where it loads. Drops, waiver net value, the scanner, trade value, the trade finder's default
+  horizon and the Values rankings all switch to it. The scanner adds up to 10 points and a *Dynasty
+  stash* verdict for young players with a growing role, and youth becomes a lottery-ticket reason.
+  These dynasty weights are judgment (`DYNASTY` in `values.js`, `DYNASTY_SCAN` in `waiverintel.js`), not backtested.
+
+Leagues on **FAAB** get a suggested bid on every waiver candidate: a share of the budget left by tier
+(25% / 10% / 3% / 1%), raised up to 3x as the season runs out and 50% for a starter takeover
+(`FAAB_SHARE`, judgment). Rolling and reverse-standings leagues keep the priority advice.
 
 ## Where it runs
 
@@ -224,6 +252,12 @@ calls a minute), then `npm run backtest` fits the curve and only suggests it if 
 this league's own trades better than today's 47%.
 
 ## Live draft guide
+
+The **Values** menu on the draft page switches between redraft (this season, redraft ADP) and dynasty
+(age curve over three seasons, Sleeper dynasty ADP for survival odds and bots, rookies lean half on
+dynasty ADP when it rates them above their projection). It starts from the main site's mode for that
+league, else the draft's own format. Recommendations also note QB/receiver stacks and handcuffs for
+backs you already drafted.
 
 Open `/draft.html` (or **Live draft guide** on the Draft plan page) and paste a Sleeper draft link,
 draft ID, league ID or username. It works for any Sleeper draft, including other leagues and mock

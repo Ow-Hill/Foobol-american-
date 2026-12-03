@@ -1,4 +1,5 @@
 import { esc, n1, signed, fmtDay, fmtDayTime, pct, countdown, ago } from '../util.js';
+import { leagueFormat, playoffSpan } from '../format.js';
 import { card, table, playerName, statusChip, ownerChip, secondOpinionBtn, callBadge, marketCredit } from '../ui.js';
 
 import { evaluateDeal, search } from './finder.js';
@@ -172,6 +173,7 @@ export function render(M, ctx) {
       <div class="grid g2" style="margin-top:12px">
         <div class="kpi"><small>Your lineup, rest of season</small><b class="${deal.rosMe >= 0 ? 'pos-num' : 'neg-num'}">${signed(deal.rosMe)} pts</b><span>${signed(deal.dMe)} a week in a typical week · playoff weeks weighted by your ${pct(M.V.playoffChance(M.me.id))} chance of playing in them</span></div>
         <div class="kpi"><small>${esc(partner.owner)}'s lineup, rest of season</small><b class="${deal.rosThem >= 0 ? 'pos-num' : 'neg-num'}">${signed(deal.rosThem)} pts</b><span>${signed(deal.dThem)} a week · weighted by their ${pct(M.V.playoffChance(partner.id))} playoff chance</span></div>
+        ${M.mode === 'dynasty' ? dynastyKpi(M, give, get) : ''}
         <div class="kpi"><small>Your best lineup (this week)</small><b>${n1(ev.mine.before)} → ${n1(ev.mine.after)}</b><span class="${ev.mine.delta >= 0 ? 'pos-num' : 'neg-num'}">${signed(ev.mine.delta)} pts · roster ${ev.rosterAfter}/${ev.rosterMax}${ev.rosterAfter > ev.rosterMax ? ' — over the limit, a drop is required' : ''}</span></div>
         <div class="kpi"><small>${esc(partner.owner)}'s best lineup</small><b>${n1(ev.theirs.before)} → ${n1(ev.theirs.after)}</b><span class="${ev.theirs.delta >= 0 ? 'pos-num' : 'neg-num'}">${signed(ev.theirs.delta)} pts · playoff odds ${pct(theirOdds.playoff)}</span></div>
       </div>
@@ -203,9 +205,9 @@ export function render(M, ctx) {
     return [`<span class="dim">${esc(fmtDay(t.created))}</span>`, Object.keys(moves).map((rid) => `<b>${esc(M.ownerName(Number(rid)))}</b> gets ${esc(moves[rid].join(', '))}`).join('<br />')];
   });
   const picks = M.picksOwned(M.me.id);
-  const pickTxt = `<p><b>${picks.own.length}</b> of your own picks${picks.own.length ? ` (${[...new Set(picks.own.map((p) => p.season))].join(', ')} · rounds 1–${M.L.settings.draft_rounds})` : ''}${picks.acquired.length ? ` · acquired: ${picks.acquired.map((p) => `${p.season} R${p.round} from ${esc(M.ownerName(p.from))}`).join(', ')}` : ''}${picks.sold.length ? ` · traded away: ${picks.sold.map((p) => `${p.season} R${p.round}`).join(', ')}` : ''}.</p><p class="note">${M.L.settings.max_keepers} keeper per team, ${M.L.settings.draft_rounds}-round drafts, pick trading on. In this league's 2025 and 2026 drafts, round 1 returned about 141 season points above a replacement player, round 2 about 82 and round 3 about 60. On the site's trade-value scale that makes a pick worth about ${n1(M.V.pickValue(1))} / ${n1(M.V.pickValue(2))} / ${n1(M.V.pickValue(3))} (a fifth off for the wait). Two drafts is a small sample: treat these as rough.</p>`;
+  const pickTxt = `<p><b>${picks.own.length}</b> of your own picks${picks.own.length ? ` (${[...new Set(picks.own.map((p) => p.season))].join(', ')} · rounds 1–${M.L.settings.draft_rounds})` : ''}${picks.acquired.length ? ` · acquired: ${picks.acquired.map((p) => `${p.season} R${p.round} from ${esc(M.ownerName(p.from))}`).join(', ')}` : ''}${picks.sold.length ? ` · traded away: ${picks.sold.map((p) => `${p.season} R${p.round}`).join(', ')}` : ''}.</p><p class="note">${leagueFormat(M).keepers === 'all' ? 'Dynasty league' : `${M.L.settings.max_keepers || 0} keeper${M.L.settings.max_keepers === 1 ? '' : 's'} per team`}, ${M.L.settings.draft_rounds}-round drafts${M.L.settings.pick_trading ? ', pick trading on' : ''}. In James Cook Lovers' 2025 and 2026 drafts (10 teams), round 1 returned about 141 season points above a replacement player, round 2 about 82 and round 3 about 60${M.teams.length !== 10 ? `; for ${M.teams.length} teams each round is priced at the 10-team round its middle pick falls in (round 1 ≈ ${Math.round(M.V.pickPoints(1))})` : ''}${leagueFormat(M).keepers === 'all' ? '. A dynasty rookie draft is thinner than that, so treat these as an upper bound' : ''}. On the site's trade-value scale that makes a pick worth about ${n1(M.V.pickValue(1))} / ${n1(M.V.pickValue(2))} / ${n1(M.V.pickValue(3))} (a fifth off for the wait). Two drafts is a small sample: treat these as rough.</p>`;
 
-  const prompt = `Use the ff-command-center skill. Run ff-trade-lab for roster ${M.me.id} before the Week ${M.deadlineWeek} deadline. Ideas from my roster site: ${mk.rows.slice(0, 3).map((r) => `${M.P(r.give).n} to ${r.team.owner}`).join('; ') || 'none'}. Score each version with Down Field evaluate_moves for both teams, check Weeks 15–17 schedules, and give anchor / sweetened / needs-based pitches with a walk-away line.`;
+  const prompt = `Use the ff-command-center skill. Run ff-trade-lab for roster ${M.me.id} before the Week ${M.deadlineWeek} deadline. Ideas from my roster site: ${mk.rows.slice(0, 3).map((r) => `${M.P(r.give).n} to ${r.team.owner}`).join('; ') || 'none'}. Score each version with Down Field evaluate_moves for both teams, check ${playoffSpan(leagueFormat(M))} schedules, and give anchor / sweetened / needs-based pitches with a walk-away line.`;
 
   return `
     <div class="page-h"><div><h1>Trade lab</h1><p>Find the trade that moves a spare piece into a real upgrade, check both teams' lineups, then write the pitch. "No trade" is a valid answer.</p></div><div class="btn-row">${secondOpinionBtn(prompt)}</div></div>
@@ -272,4 +274,14 @@ export function mount(root, M, ctx) {
     ui.get = [];
     ctx.rerender();
   });
+}
+
+// Dynasty mode: the long view next to the lineup math. Value is this season plus the next three
+// (values.js DYNASTY); a deal can cost lineup points now and still win the next three years.
+function dynastyKpi(M, give, get) {
+  const sum = (ids) => ids.reduce((s, id) => s + M.V.dyn(id), 0);
+  const d = sum(get) - sum(give);
+  const age = (ids) => (ids.length ? ids.map((id) => M.P(id).age).filter(Boolean) : []);
+  const avgAge = (ids) => { const a = age(ids); return a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '–'; };
+  return `<div class="kpi"><small>Dynasty value (this season + next three)</small><b class="${d >= 0 ? 'pos-num' : 'neg-num'}">${d >= 0 ? '+' : ''}${d.toFixed(1)}</b><span>You give ${sum(give).toFixed(1)} (avg age ${avgAge(give)}) · you get ${sum(get).toFixed(1)} (avg age ${avgAge(get)})</span></div>`;
 }

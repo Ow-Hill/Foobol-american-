@@ -1,6 +1,7 @@
 import { esc, n1, signed, fmtDay, fmtDayTime, ago } from '../util.js';
+import { leagueFormat, playoffSpan } from '../format.js';
 import { card, table, playerName, secondOpinionBtn, statusChip } from '../ui.js';
-import { waiverIntel, VERDICT_LABEL } from '../waiverintel.js';
+import { waiverIntel, VERDICT_LABEL, waiverSystem, faabBid } from '../waiverintel.js';
 import { BENCHMARKS, SOURCES, fmtMetric } from '../advstats.js';
 import { windTxt, wxTxt } from './lineup.js';
 
@@ -12,8 +13,8 @@ const tierHelp = {
   4: 'Handcuffs, injured stashes, bye fillers and K/DEF streams — add Wednesday after waivers clear.',
 };
 
-const KIND_LABEL = { opportunity: 'Opening', injury: 'Injury', practice: 'Practice', role: 'Role', trade: 'Trade', camp: 'Camp', suspension: 'Suspension', usage: 'Usage', volume: 'Volume', efficiency: 'Efficiency', lineup: 'Lineup', market: 'Market', sample: 'Sample', speculative: 'Rumour' };
-const VERDICT_CLS = { claim: 'chip-tier1', 'claim-if-need': 'chip-tier2', watch: 'chip-amber', 'free-agency': 'chip-tier4', pass: 'chip-tier3', avoid: 'chip-red' };
+const KIND_LABEL = { opportunity: 'Opening', injury: 'Injury', practice: 'Practice', role: 'Role', trade: 'Trade', camp: 'Camp', suspension: 'Suspension', usage: 'Usage', volume: 'Volume', efficiency: 'Efficiency', lineup: 'Lineup', market: 'Market', sample: 'Sample', speculative: 'Rumour', dynasty: 'Dynasty' };
+const VERDICT_CLS = { claim: 'chip-tier1', 'claim-if-need': 'chip-tier2', watch: 'chip-amber', stash: 'chip-tier2', 'free-agency': 'chip-tier4', pass: 'chip-tier3', avoid: 'chip-red' };
 
 function signalLines(r) {
   const line = (x, neg) => `<li class="sig ${neg ? 'sig-neg' : x.sign > 0 ? 'sig-pos' : ''}"><span class="sig-k">${KIND_LABEL[x.kind] || x.kind}</span> ${esc(x.text)}</li>`;
@@ -52,8 +53,9 @@ function scanRow(M, r) {
       ${advLine(r)}
       <div class="why"><span class="dim">${esc(r.trigger)}</span></div>
       ${r.drop ? `<div class="drop">${r.drop.none ? '✓ ' : '↳ '}${esc(r.drop.text)}</div>` : ''}
+      ${r.faab && r.faab.bid > 0 ? `<div class="drop" title="${esc(r.faab.why)}">💲 Suggested bid <b>$${r.faab.bid}</b> <span class="dim">${esc(r.faab.why)}</span></div>` : ''}
     </div>
-    <div class="stats">value <b>${n1(r.value)}</b><br /><b>${n1(p.proj)}</b> proj<br />${p.avail === 'bye' ? 'BYE' : p.game ? `${p.game.home ? 'vs' : '@'} ${esc(p.game.opp)}` : '–'}<br />next: ${p.projNext != null ? n1(p.projNext) : '–'}</div>
+    <div class="stats">${M.mode === 'dynasty' ? 'dyn' : 'value'} <b>${n1(r.value)}</b><br /><b>${n1(p.proj)}</b> proj<br />${p.avail === 'bye' ? 'BYE' : p.game ? `${p.game.home ? 'vs' : '@'} ${esc(p.game.opp)}` : '–'}<br />next: ${p.projNext != null ? n1(p.projNext) : '–'}</div>
   </div>`;
 }
 
@@ -61,6 +63,7 @@ function candRow(M, c, w, I) {
   const p = c.p;
   const r = I?.byId.get(c.id);
   const tier = r ? r.tier : c.tier;
+  const bid = I?.sys?.kind === 'faab' ? faabBid(M, r || { tier, verdict: 'free-agency', takeover: false, dynUp: 0 }, I.sys) : null;
   const nextTxt = p.avail === 'bye' ? 'bye' : M.isBye(p.team, M.W + 1) ? 'bye' : p.projNext != null ? n1(p.projNext) : '–';
   const g = p.game;
   const opp = p.avail === 'bye' ? 'BYE' : g ? `${g.home ? 'vs' : '@'} ${g.opp}` : '–';
@@ -81,9 +84,9 @@ function candRow(M, c, w, I) {
       <div class="why">${usage.join(' · ')}</div>
       ${r && (r.tier !== c.tier || r.news.length || r.vacancy) ? `<div class="why">Scanner: <b>${esc(VERDICT_LABEL[r.verdict])}</b>${r.tier !== c.tier ? ` (moved from T${c.tier})` : ''}${(r.vacancy || r.risks[0] || r.reasons[0]) ? ' — ' + esc(r.vacancy ? r.reasons[0].text : (r.risks[0] || r.reasons[0]).text) : ''}</div>` : ''}
       <div class="why">Fills: ${c.impact >= 0.5 ? `your lineup this week (${signed(c.impact)} pts)` : c.impactNext >= 0.5 ? `Week ${M.W + 1} (${signed(c.impactNext)} pts)` : 'depth — no lineup spot right now'}. <span class="dim">${revisit}</span></div>
-      <div class="drop">${c.drop.none ? '✓ ' : '↳ '}${esc(c.drop.text)}${c.value != null ? ` <span class="dim" title="Rest-of-season player value (Values page), after the drop">· value ${signed(c.net)} net</span>` : ''}${c.tier === 3 && c.impact >= 1 && c.net < 0 ? ' <span class="chip chip-amber" title="Helps this week but is worth less than the player he replaces for the rest of the season">not worth priority</span>' : ''}</div>
+      <div class="drop">${c.drop.none ? '✓ ' : '↳ '}${esc(c.drop.text)}${c.value != null ? ` <span class="dim" title="${esc(M.V.label)} (Values page), after the drop">· value ${signed(c.net)} net</span>` : ''}${c.tier === 3 && c.impact >= 1 && c.net < 0 ? ` <span class="chip chip-amber" title="Helps this week but is worth less than the player he replaces${M.mode === 'dynasty' ? ' as a dynasty asset' : ' for the rest of the season'}">not worth priority</span>` : ''}</div>
     </div>
-    <div class="stats"><b>${n1(p.proj)}</b> proj<br />${esc(opp)}<br />next: ${nextTxt}${c.value != null ? `<br />value <b>${n1(c.value)}</b>` : ''}</div>
+    <div class="stats"><b>${n1(p.proj)}</b> proj<br />${esc(opp)}<br />next: ${nextTxt}${c.value != null ? `<br />${M.mode === 'dynasty' ? 'dyn' : 'value'} <b>${n1(c.value)}</b>` : ''}${bid && bid.bid > 0 ? `<br /><b title="${esc(bid.why)}">bid $${bid.bid}</b>` : ''}</div>
   </div>`;
 }
 
@@ -117,9 +120,18 @@ export function render(M, ctx) {
   const spend = w.tier1[0] || null;
   const spendR = spend ? I.byId.get(spend.id) : null;
   const why1 = spendR ? spendR.reasons[0]?.text || '' : '';
-  const advice = spend
+  const sys = I.sys || waiverSystem(M);
+  const stashes = M.mode === 'dynasty' ? I.board.filter((r) => r.verdict === 'stash').slice(0, 3) : [];
+  const stashTxt = stashes.length ? ` Dynasty stashes worth a roster spot: ${stashes.map((r) => esc(r.p.n)).join(', ')}.` : '';
+  const faabAdvice = () => {
+    const top = I.board.filter((r) => r.faab?.bid > 0 && ['claim', 'claim-if-need', 'stash'].includes(r.verdict)).slice(0, 3);
+    return top.length
+      ? `<div class="callout good"><b>Bid on ${esc(top[0].p.n)}: about $${top[0].faab.bid}</b>${esc(top[0].reasons[0]?.text || '')}${top.length > 1 ? ` Then ${top.slice(1).map((r) => `${esc(r.p.n)} ($${r.faab.bid})`).join(', ')}.` : ''} You have <strong>$${sys.left}</strong> of $${sys.budget} left. Bids are a starting point (a share of what is left by tier, higher as the season runs out): raise them for players your rivals need.${stashTxt}</div>`
+      : `<div class="callout"><b>No bid worth making</b>Nothing on the board clears a claim this week. You have <strong>$${sys.left}</strong> of $${sys.budget} left; free agents after waivers clear cost nothing.${stashTxt}</div>`;
+  };
+  const advice = sys.kind === 'faab' ? faabAdvice() : spend
     ? `<div class="callout good"><b>Spend priority on ${esc(spend.p.n)}</b>${why1 ? esc(why1) + '. ' : ''}${w.tier1.length > 1 ? `Best of ${w.tier1.length} Tier 1 adds (${w.tier1.slice(1).map((c) => esc(c.p.n)).join(', ')} next).` : 'He is the only Tier 1 here.'} A successful claim moves you from #${w.wp} to last, so don't spend it on anything lower.</div>`
-    : `<div class="callout"><b>Hold your waiver priority (#${w.wp ?? '–'})</b>Nothing in the pool clears the Tier 1 bar (3+ lineup points this week) and no starter job has opened. A successful claim sends you to the back of the line, so keep it for a real need.${claimNeeds.length ? ` The one real need is below — and it can wait for free agency.` : ''}${takeoverR ? ` ${esc(takeoverR.p.n)} may inherit a starter's job (${esc(takeoverR.vacancy?.n || 'starter')} ${esc(takeoverR.vacancy?.how || 'out')}); in the backtest these adds gained about 5 points over three weeks, so pick him up in free agency rather than spend priority.` : ''}</div>`;
+    : `<div class="callout"><b>Hold your waiver priority (#${w.wp ?? '–'})</b>Nothing in the pool clears the Tier 1 bar (3+ lineup points this week) and no starter job has opened. A successful claim sends you to the back of the line, so keep it for a real need.${claimNeeds.length ? ` The one real need is below — and it can wait for free agency.` : ''}${takeoverR ? ` ${esc(takeoverR.p.n)} may inherit a starter's job (${esc(takeoverR.vacancy?.n || 'starter')} ${esc(takeoverR.vacancy?.how || 'out')}); in the backtest these adds gained about 5 points over three weeks, so pick him up in free agency rather than spend priority.` : ''}${stashTxt}</div>`;
 
   const needRows = w.needs.map((n) => [`<span class="chip">${n.pri}</span>`, `<b>${esc(n.label)}</b>`, `<span class="muted">${esc(n.detail)}</span>`, n.claim ? '<span class="chip chip-amber">Needs a claim</span>' : '<span class="chip chip-fa">Covered</span>']);
   const look = `<div class="grid g3">${w.look
@@ -136,26 +148,26 @@ export function render(M, ctx) {
   const prompt = `Use the ff-command-center skill. Run ff-waiver-plan for roster ${M.me.id}, Week ${M.W}. My site flags: ${claimNeeds.map((n) => n.label).join('; ') || 'no urgent claim need'}. Shortlist candidates (${[...w.groups.risers, ...w.groups.lottery, ...w.groups.cuffs].slice(0, 5).map((c) => c.p.n).join(', ')}) and check them against Down Field, Scout-Squad and StatsDeck boards. Output as proven risers / handcuff stashes / lottery tickets.`;
 
   return `
-    <div class="page-h"><div><h1>Waivers</h1><p>Rolling priority, no bidding — a won claim sends you to last, so priority is the currency. Needs first, then tiered candidates with a named drop for each.</p></div><div class="btn-row">${secondOpinionBtn(prompt)}</div></div>
+    <div class="page-h"><div><h1>Waivers</h1><p>${sys.kind === 'faab' ? `FAAB: $${sys.left} of $${sys.budget} left — each candidate carries a suggested bid.` : sys.kind === 'reverse' ? 'Reverse-standings priority — order resets with the standings, so a claim costs less than under rolling waivers.' : 'Rolling priority, no bidding — a won claim sends you to last, so priority is the currency.'} Needs first, then tiered candidates with a named drop for each. <span class="chip">${M.mode === 'dynasty' ? 'Dynasty mode: values count the next three seasons, young risers can be stashes' : 'Redraft mode: values count the rest of this season'}</span></p></div><div class="btn-row">${secondOpinionBtn(prompt)}</div></div>
     ${w.locked ? `<div class="callout bad" style="margin-bottom:14px"><b>Claims are locked</b>An IR player no longer has an IR-eligible tag. Move him off IR before claiming anyone — see Injuries.</div>` : ''}
     <div class="grid g2" style="margin-bottom:14px">
       ${advice}
-      <div class="callout"><b>Roster ${me_count(M)}/${w.open.max} · ${w.open.ir} IR slot${w.open.ir === 1 ? '' : 's'} open</b>${w.open.spots > 0 ? `You have ${w.open.spots} open roster spot${w.open.spots > 1 ? 's' : ''}, so your next add needs no drop.` : 'Roster is full — every add needs a drop (named below).'} Waivers process next <b>${esc(fmtDay(M.nextWaiverRun()))}</b>; dropped players clear after ${M.L.settings.waiver_clear_days} days.</div>
+      <div class="callout"><b>Roster ${me_count(M)}/${w.open.max} · ${w.open.ir} IR slot${w.open.ir === 1 ? '' : 's'} open</b>${w.open.spots > 0 ? `You have ${w.open.spots} open roster spot${w.open.spots > 1 ? 's' : ''}, so your next add needs no drop.` : 'Roster is full — every add needs a drop (named below).'} Waivers process next <strong>${esc(fmtDay(M.nextWaiverRun()))}</strong>; dropped players clear after ${M.L.settings.waiver_clear_days} days.</div>
     </div>
     <div class="stack">
       ${card('Needs, in priority order', w.needs.length ? table(['#', 'Need', 'Detail', ''], needRows) : `<div class="allclear"><span class="dot dot-green"></span> No need — holding is a real option.</div>`, { cls: 'flush', sub: 'Empty slot → starter out → bye → thin spot → insurance' })}
-      ${card('Scanner board', I.board.length ? I.board.map((r) => scanRow(M, r)).join('') : '<p class="empty">No free agent clears the bar on stats or news this week.</p>', { cls: 'flush', sub: `Every free agent ranked on lineup gain, usage and trend, and typed news (injury, practice, role, trade, camp), including openings created by injured or traded teammates. ${I.scanned} scanned, ${I.withNews} with news.${I.flags.degraded ? ' <b>News feed partly stale</b> — treat news reasons with care.' : ''}${I.flags.disabled ? ' <b>News search is off</b> — ranking uses stats only.' : ''}` })}
+      ${card('Scanner board', I.board.length ? I.board.map((r) => scanRow(M, r)).join('') : '<p class="empty">No free agent clears the bar on stats or news this week.</p>', { cls: 'flush', sub: `${M.mode === 'dynasty' ? 'Dynasty mode adds up to 10 points for young players with a growing role. ' : ''}Every free agent ranked on lineup gain, usage and trend, and typed news (injury, practice, role, trade, camp), including openings created by injured or traded teammates. ${I.scanned} scanned, ${I.withNews} with news.${I.flags.degraded ? ' <b>News feed partly stale</b> — treat news reasons with care.' : ''}${I.flags.disabled ? ' <b>News search is off</b> — ranking uses stats only.' : ''}` })}
       ${card('Bye look-ahead', look)}
       ${group(M, 'Proven risers', 'The best-projected free agents this week, plus rising scoring, snap share, trending adds or a lineup upgrade. Ranked by projection: in the 2025-26 replay this order gained about 9 lineup points over three weeks per claim', w.groups.risers, w, 'No unrostered player clears the bar this week.', I)}
       ${group(M, 'Handcuff stashes', 'The next man up behind your starting backs', w.groups.cuffs, w, 'No unrostered handcuffs for your backs.', I)}
-      ${group(M, 'Lottery tickets', 'Trending, young and ascending, or a talented player stashable on IR', w.groups.lottery, w, 'Nothing interesting beyond the lists above.', I)}
+      ${group(M, 'Lottery tickets', M.mode === 'dynasty' ? 'Trending, young with a growing role (dynasty value), or a talented player stashable on IR' : 'Trending, or a talented player stashable on IR (youth alone is not a reason in redraft)', w.groups.lottery, w, 'Nothing interesting beyond the lists above.', I)}
       <div class="grid g2">
-        ${card('Defense streams', streamTable(M, w.streams.DEF, 'DEF'), { cls: 'flush', sub: 'Opponent team total under ~20.5 is a soft spot (this league pays +10 for a shutout, −4 at 35+)' })}
-        ${card('Kicker streams', streamTable(M, w.streams.K, 'K'), { cls: 'flush', sub: 'Long-range kickers in domes or calm weather earn more (4/5/6 for 40+/50+/60+)' })}
+        ${card('Defense streams', streamTable(M, w.streams.DEF, 'DEF'), { cls: 'flush', sub: `Opponent team total under ~20.5 is a soft spot${leagueFormat(M).def.text ? ` (this league pays ${leagueFormat(M).def.text})` : ''}` })}
+        ${card('Kicker streams', streamTable(M, w.streams.K, 'K'), { cls: 'flush', sub: leagueFormat(M).k.text ? `This league pays ${leagueFormat(M).k.text}${leagueFormat(M).k.longBonus ? ': long-range kickers in domes or calm weather earn more' : ''}` : 'Kickers by matchup and weather' })}
       </div>
       ${sourcesCard()}
       ${card('Recent drops by rivals', drops, { cls: 'flush', sub: 'Last 7 days — worth a no-cost claim if still unclaimed' })}
-      ${card('How the tiers work', Object.keys(tierName).map((k) => `<p style="margin-bottom:6px"><span class="chip chip-tier${k}">T${k} · ${tierName[k]}</span> <span class="muted">${tierHelp[k]}</span></p>`).join('') + `<p class="note">Tier is set from how much the player would raise your best legal lineup this week; a Tier 2 add worth less for the rest of the season than the player he replaces drops to Tier 3 (not worth priority). Value is the same rest-of-season number as the Values page. Within a tier, candidates are ranked by this week's projection, which beat the old signal-based order in a replay of this league's 2025-26 seasons (about 9 lineup points per claim over three weeks vs 2). On synthetic 2022-25 leagues, tier 1 claims gained 25.6 points, tier 2 15.0 and tier 3 8.9. Injured stashes are free-agency adds, not claims. Always check the news before a claim is final.</p>`)}
+      ${card('How the tiers work', Object.keys(tierName).map((k) => `<p style="margin-bottom:6px"><span class="chip chip-tier${k}">T${k} · ${tierName[k]}</span> <span class="muted">${tierHelp[k]}</span></p>`).join('') + `<p class="note">Tier is set from how much the player would raise your best legal lineup this week; a Tier 2 add worth less for the rest of the season than the player he replaces drops to Tier 3 (not worth priority). Value is the same ${M.mode === 'dynasty' ? 'dynasty' : 'rest-of-season'} number as the Values page. Within a tier, candidates are ranked by this week's projection, which beat the old signal-based order in a replay of this league's 2025-26 seasons (about 9 lineup points per claim over three weeks vs 2). On synthetic 2022-25 leagues, tier 1 claims gained 25.6 points, tier 2 15.0 and tier 3 8.9. Injured stashes are free-agency adds, not claims. Always check the news before a claim is final.</p>`)}
     </div>`;
 }
 const me_count = (M) => M.me.players.length;

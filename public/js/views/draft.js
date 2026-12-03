@@ -1,4 +1,5 @@
 import { esc, n1, n0, avg, sum, ord } from '../util.js';
+import { leagueFormat, playoffSpan } from '../format.js';
 import { card, table, histLoading, playerName } from '../ui.js';
 
 const teamsN = (M) => M.teams.length;
@@ -129,7 +130,7 @@ export function render(M, ctx) {
     ${card('Your plan', `<ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:10px">${plan.map((x) => `<li>${x}</li>`).join('')}</ul>`, { cls: 'hero', sub: `${cur.draft ? `${season} draft: ${cur.draft.type} · ${cur.draft.rounds} rounds · ${n} teams` : ''}` })}
     <div class="grid g2">
       ${card('Slot explorer', `<label class="muted">If you pick from slot <select id="dpSlot" style="margin-left:6px">${Array.from({ length: n }, (_, i) => i + 1).map((s) => `<option ${s === slot ? 'selected' : ''}>${s}</option>`).join('')}</select></label><div style="margin-top:10px">${table(['Rd', 'Pick', `Who went there in ${season}`, 'Rank today', 'Taken by'], explorer)}</div><p class="note">"Rank today" is that player's current league-adjusted value rank — a read on whether the slot paid off.</p>`, { cls: 'flush' })}
-      ${card('Keeper candidates', keeperTbl, { cls: 'flush', sub: `${M.L.settings.max_keepers} keeper per team — highest-value players on your roster` })}
+      ${leagueFormat(M).keepers ? card('Keeper candidates', keeperTbl, { cls: 'flush', sub: leagueFormat(M).keepers === 'all' ? 'Dynasty league: everyone carries over — highest-value players on your roster' : `${M.L.settings.max_keepers} keeper${M.L.settings.max_keepers === 1 ? '' : 's'} per team — highest-value players on your roster` }) : card('Keepers', '<p class="empty">Redraft league: nobody is kept, so every pick starts from an empty roster.</p>')}
     </div>
     <div class="grid g2">
       ${card(`${season} draft: biggest steals`, table(['Pick', 'Player', 'Manager', 'Value rank now', 'Edge'], steals.map(revRow)), { cls: 'flush', sub: 'Edge = pick number minus current value rank (positive = outperformed his slot)' })}

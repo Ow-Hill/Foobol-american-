@@ -3,8 +3,9 @@
 // ranked, explained board. Deterministic and local: no model, no fetch, nothing invented — every
 // reason line points at a stat from the snapshot or a dated headline/note from playernews.js.
 //
-// Method follows skills/ff-waiver-plan (rolling priority, no FAAB): a won claim sends you to last,
-// so only a Tier 1 move spends priority; everything else waits for free agency.
+// Method follows skills/ff-waiver-plan: with rolling priority a won claim sends you to last, so only
+// a Tier 1 move spends priority. Leagues on FAAB get a suggested bid instead (faabBid). In dynasty
+// mode young players with a growing role also score as stashes (DYNASTY_SCAN).
 import { playerNewsFor } from './playernews.js';
 import { advancedOf, benchUsage, fmtMetric, XP_GAP } from './advstats.js';
 
@@ -25,6 +26,44 @@ export const SCAN_WEIGHTS = { gain: 0.45, usage: 0.15, trend: 0.3, news: 0, mark
 export function scoreFrom(parts, W = SCAN_WEIGHTS) {
   const t = W.gain * parts.gain + W.usage * parts.usageEff + W.trend * (parts.trend + 1) / 2 + W.news * parts.newsPart + W.market * clamp(parts.market);
   return Math.round(100 * parts.health * t);
+}
+
+// Dynasty mode only: a young player (first two NFL seasons, 25 or under) whose role is growing gets
+// a bonus on the scanner score, scaled by how much his dynasty value beats his rest-of-season value.
+// Judgment, not fitted: E22 scored redraft lineup points only.
+export const DYNASTY_SCAN = { maxBonus: 10, maxExp: 2, maxAge: 25 };
+
+// Which waiver system this league runs. Sleeper waiver_type: 0 rolling, 1 reverse standings, 2 FAAB.
+export function waiverSystem(M) {
+  const s = M.L.settings || {};
+  if (Number(s.waiver_type) === 2) {
+    const budget = Number(s.waiver_budget) || 100;
+    const used = Number(M.me.faabUsed) || 0;
+    return { kind: 'faab', budget, used, left: Math.max(0, budget - used), min: Number(s.waiver_bid_min) || 0 };
+  }
+  return { kind: Number(s.waiver_type) === 1 ? 'reverse' : 'rolling' };
+}
+
+// FAAB bid: a share of what is left, by tier, raised as the season runs out (an unspent dollar is
+// worth nothing after the last playoff week) and for a confirmed starter takeover. In dynasty mode
+// a young stash keeps a small floor. Shares are judgment, shown on the page as a starting point.
+export const FAAB_SHARE = { 1: 0.25, 2: 0.1, 3: 0.03, 4: 0.01 };
+export function faabBid(M, r, sys = waiverSystem(M)) {
+  if (sys.kind !== 'faab' || !sys.left) return null;
+  const pw = M.snap.meta?.playoffWeeks;
+  const finalWeek = pw?.length ? Math.max(...pw) : (M.L.settings.playoff_week_start || 15) + 2;
+  const weeksLeft = Math.max(1, finalWeek - M.W + 1);
+  const late = Math.min(3, Math.max(1, 6 / weeksLeft));
+  let share = (FAAB_SHARE[r.tier] ?? 0.01) * late;
+  if (r.takeover) share *= 1.5;
+  if (M.mode === 'dynasty' && r.dynUp > 0) share = Math.max(share, 0.05 * (1 + r.dynUp));
+  if (r.verdict === 'avoid' || r.verdict === 'pass') share = 0;
+  share = Math.min(share, r.tier === 1 ? 0.6 : 0.3);
+  const bid = Math.min(sys.left, Math.max(sys.min, Math.round(sys.left * share)));
+  const parts = [Math.round(share * 100) + '% of your $' + sys.left + ' left'];
+  if (late > 1) parts.push('raised x' + late.toFixed(1) + ' with ' + weeksLeft + ' week' + (weeksLeft === 1 ? '' : 's') + ' of season left');
+  if (r.takeover) parts.push('+50% for a starter takeover');
+  return { bid, share, why: parts.join(', ') };
 }
 
 const avg = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
@@ -194,7 +233,15 @@ export function scanCandidate(M, c, byPid, { claimPos = new Set(), openIr = 0, d
 
   // inheriting a starter's workload is a usage signal even before the stats show it
   const usageEff = takeover ? Math.max(usage, 0.7) : usage;
-  const score = scoreFrom({ gain, usageEff, trend, newsPart, market, health });
+  let score = scoreFrom({ gain, usageEff, trend, newsPart, market, health });
+  // dynasty: youth with a growing role is worth a stash even without a lineup spot this week
+  let dynUp = 0;
+  if (M.mode === 'dynasty' && (p.exp ?? 9) <= DYNASTY_SCAN.maxExp && (!p.age || p.age <= DYNASTY_SCAN.maxAge) && (trend > 0 || usage >= 0.4 || opp > 0)) {
+    const ros = M.V?.value?.(c.id) ?? 0;
+    const dyn = M.V?.dyn?.(c.id) ?? 0;
+    dynUp = clamp((dyn - ros) / 10 + 0.3);
+    score = Math.min(100, score + Math.round(DYNASTY_SCAN.maxBonus * dynUp * health));
+  }
 
 
   // ---- reasons and risks, each tied to a number or a dated report ----
@@ -220,8 +267,10 @@ export function scanCandidate(M, c, byPid, { claimPos = new Set(), openIr = 0, d
   else if (xpGap != null && xpGap <= -XP_GAP) reasons.push({ kind: 'efficiency', text: `Volume is worth ≈${n1(adv.m.xp.v)} pts/g, ${n1(-xpGap)} more than he has scored — due to catch up`, sign: 1 });
   if (c.impact >= 0.5) reasons.push({ kind: 'lineup', text: `+${n1(c.impact)} pts to your best lineup this week`, sign: 1 });
   else if (c.impactNext >= 0.5) reasons.push({ kind: 'lineup', text: `+${n1(c.impactNext)} pts to your lineup in Week ${M.W + 1}`, sign: 1 });
-  if (net >= 3) reasons.push({ kind: 'value', text: `Rest-of-season value ${n1(value)}, +${n1(net)} over ${c.drop?.pid ? 'the player he replaces' : 'an empty spot'}`, sign: 1 });
-  else if (c.drop?.pid && net <= -3) risks.push({ kind: 'value', text: `Rest-of-season value ${n1(value)}, ${n1(net)} below the player he would replace`, sign: -1 });
+  const vLabel = M.mode === 'dynasty' ? 'Dynasty value' : 'Rest-of-season value';
+  if (net >= 3) reasons.push({ kind: 'value', text: `${vLabel} ${n1(value)}, +${n1(net)} over ${c.drop?.pid ? 'the player he replaces' : 'an empty spot'}`, sign: 1 });
+  else if (c.drop?.pid && net <= -3) risks.push({ kind: 'value', text: `${vLabel} ${n1(value)}, ${n1(net)} below the player he would replace`, sign: -1 });
+  if (dynUp > 0) reasons.push({ kind: 'dynasty', text: `${p.age ? `Age ${p.age}, ` : ''}${p.exp === 0 ? 'rookie' : `year ${(p.exp ?? 0) + 1}`} with a growing role — dynasty value ${n1(M.V.dyn(c.id))} vs ${n1(M.V.value(c.id))} for this season`, sign: 1 });
   if (addRank && addRank <= 25) reasons.push({ kind: 'market', text: `#${addRank} add on Sleeper in the last 24h`, sign: 1 });
   if (p.effSev >= 2) risks.push({ kind: 'injury', text: `Carries a ${p.eff} tag`, sign: -1 });
   if (u.gp < 3 && !topVac) risks.push({ kind: 'sample', text: `Only ${u.gp} game${u.gp === 1 ? '' : 's'} of stats`, sign: 0 });
@@ -237,6 +286,7 @@ export function scanCandidate(M, c, byPid, { claimPos = new Set(), openIr = 0, d
     market: addRank != null && addRank <= 20,
     lineup: (c.impact || 0) >= 1 || (c.impactNext || 0) >= 1.5 || net >= 10,
   };
+  if (M.mode === 'dynasty') lenses.dynasty = dynUp >= 0.5;
   const agree = Object.values(lenses).filter(Boolean).length;
   const conflict = news.net <= -0.3 || trend <= -0.3 || p.effSev >= 3;
   const confidence = agree >= 3 && !conflict ? 'high' : agree >= 2 && !(conflict && agree < 3) ? 'medium' : 'low';
@@ -254,6 +304,7 @@ export function scanCandidate(M, c, byPid, { claimPos = new Set(), openIr = 0, d
   else if (tier <= 2 && claimPos.has(p.pos) && score >= 45) verdict = 'claim-if-need';
   else if (topVac && !takeover && topVac.w >= 0.3) verdict = 'watch';
   else if (news.onlySpeculative && score >= 35) verdict = 'watch';
+  else if (dynUp >= 0.5 && score >= 30) verdict = 'stash';
   else if (score >= 35 || tier === 4) verdict = 'free-agency';
   else verdict = 'pass';
 
@@ -267,7 +318,7 @@ export function scanCandidate(M, c, byPid, { claimPos = new Set(), openIr = 0, d
         : 'Revisit after two more games of usage data.';
 
   return {
-    id: c.id, p, c, score, value, net, tier, verdict, confidence, takeover,
+    id: c.id, p, c, score, value, net, tier, verdict, confidence, takeover, dynUp,
     parts: { gain, net, usage, usageEff, trend, newsPart, opp, market, health, newsNet: news.net },
     usage: u, adv, bench, news: news.list, vacancy: topVac, reasons, risks, trigger, lenses,
   };
@@ -275,7 +326,7 @@ export function scanCandidate(M, c, byPid, { claimPos = new Set(), openIr = 0, d
 
 // ---------------------------------------------------------------- board
 
-const VERDICT_RANK = { claim: 0, 'claim-if-need': 1, watch: 2, 'free-agency': 3, pass: 4, avoid: 5 };
+const VERDICT_RANK = { claim: 0, 'claim-if-need': 1, watch: 2, stash: 2.5, 'free-agency': 3, pass: 4, avoid: 5 };
 const memo = new WeakMap();
 
 export function waiverIntel(M, plan = M.waiverPlan(), news = playerNewsFor(M)) {
@@ -304,11 +355,15 @@ export function waiverIntel(M, plan = M.waiverPlan(), news = playerNewsFor(M)) {
   rows.sort((a, b) => VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict] || b.score - a.score || b.takeover - a.takeover);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const board = rows.filter((r) => r.verdict !== 'pass').slice(0, 10);
-  for (const r of board) r.drop = r.c.drop || M.dropFor(r.c);
+  const sys = waiverSystem(M);
+  for (const r of board) {
+    r.drop = r.c.drop || M.dropFor(r.c);
+    r.faab = faabBid(M, r, sys);
+  }
   const claims = board.filter((r) => r.verdict === 'claim');
   const scanned = rows.length;
   const withNews = rows.filter((r) => r.news.length || r.vacancy).length;
-  const res = { board, byId, claims, scanned, withNews, flags: news.flags };
+  const res = { board, byId, claims, scanned, withNews, flags: news.flags, sys };
   memo.set(M, res);
   return res;
 }
@@ -325,6 +380,7 @@ export const VERDICT_LABEL = {
   claim: 'Claim — spend priority',
   'claim-if-need': 'Claim only for the need',
   watch: 'Watch',
+  stash: 'Dynasty stash',
   'free-agency': 'Free agency',
   pass: 'Pass',
   avoid: 'Avoid for now',

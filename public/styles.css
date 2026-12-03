@@ -448,3 +448,14 @@ canvas.recap.vertical { max-width: 380px; }
 .advs { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 2px; }
 .advs .adv { font-family: var(--mono); font-size: 12px; color: var(--text); background: #121a24; border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; }
 .advs .adv small { font-family: inherit; color: var(--muted); margin-right: 4px; font-size: 10.5px; }
+.viewas[hidden] { display: none; }
+.dh-switch { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }
+.dh-switch label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: inherit; font-weight: 600; }
+.dh-switch select { max-width: 160px; }
+/* league + team + mode selects share the top bar with the clocks: keep the clocks from overlapping */
+.clock { overflow: hidden; }
+.clock small, .clock b { overflow: hidden; text-overflow: ellipsis; }
+#leagueSelect { max-width: 150px; }
+#modeSelect { max-width: 100px; }
+@media (max-width: 1600px) { .viewas .vl { display: none; } .top-mid .clock:nth-child(n+3) { display: none; } }
+@media (max-width: 1250px) { .top-mid .clock:nth-child(n+2) { display: none; } }
