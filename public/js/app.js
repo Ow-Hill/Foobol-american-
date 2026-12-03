@@ -12,6 +12,7 @@ import * as values from './views/values.js';
 import * as finder from './views/finder.js';
 import * as offseason from './views/offseason.js';
 import * as path from './views/path.js';
+import * as mustwin from './views/mustwin.js';
 import * as report from './views/report.js';
 import * as historian from './views/historian.js';
 import * as recap from './views/recap.js';
@@ -27,6 +28,7 @@ import * as liveView from './views/live.js';
 const ROUTES = [
   { section: 'This week' },
   { id: 'briefing', label: 'Briefing', ico: '◉', mod: briefing },
+  { id: 'mustwin', label: 'Must-win', ico: '‼', mod: mustwin },
   { id: 'lineup', label: 'Lineup', ico: '▤', mod: lineup },
   { id: 'live', label: 'Live', ico: '◎', mod: liveView },
   { id: 'injuries', label: 'Injuries', ico: '✚', mod: injuries },
