@@ -18,22 +18,27 @@ function findByName(M, text) {
 
 function rankingsBody(M, ui) {
   const q = (ui.q || '').toLowerCase();
-  const rows = M.V.rows
+  const dyn = M.mode === 'dynasty';
+  const rows = (dyn ? [...M.V.rows].sort((a, b) => b.dyn - a.dyn) : M.V.rows)
     .filter((r) => (ui.pos === 'ALL' || r.pos === ui.pos) && M.snap.players[r.pid])
     .filter((r) => (ui.owner === 'ALL' ? true : ui.owner === 'FA' ? M.P(r.pid).own == null : ui.owner === 'MINE' ? M.P(r.pid).own === M.me.id : M.P(r.pid).own != null))
     .filter((r) => !q || M.P(r.pid).n.toLowerCase().includes(q))
     .slice(0, 60);
   const mkt = !!M.V.marketSource();
   const out = table(
-    ['#', 'Player', 'Value', ...(mkt ? ['Market'] : []), 'Trend', 'Experts ROS', 'Pos rank', 'PPG est.', 'This week', 'Games left', 'ROS pts', 'ADP'],
+    ['#', 'Player', ...(dyn ? ['Dynasty', 'Age', 'This season'] : ['Value']), ...(mkt ? ['Market'] : []), 'Trend', 'Experts ROS', 'Pos rank', 'PPG est.', 'This week', 'Games left', 'ROS pts', 'ADP'],
     rows.map((r) => {
       const p = M.P(r.pid);
       const s = M.V.signal(r.pid);
       const trend = !s ? '<span class="dim">–</span>' : `<span class="chip ${s.tag === 'Sell' ? 'chip-amber' : s.tag === 'Buy' ? 'chip-fa' : ''}" title="${esc(s.why)}">${s.tag}</span>`;
       const rr = M.V.rosRank(r.pid);
       const mv = M.V.market(r.pid);
-      const mcell = mv == null ? '<span class="dim">–</span>' : `<span class="num ${Math.abs(mv - r.value) >= 15 ? (mv > r.value ? 'pos-num' : 'neg-num') : ''}" title="What managers pay for him in real Sleeper trades (0-100). Green: the market pays more than the site's value (a sell); red: less (a buy).">${n1(mv)}</span>`;
-      return [`<span class="num">${r.rank}</span>`, playerName(M, r.pid, { owner: true }), `<span class="num"><b>${n1(r.value)}</b></span> ${bar(r.value / 100)}`, ...(mkt ? [mcell] : []), trend, rr ? `<span class="num">${p.pos}${Math.round(rr)}</span>` : '<span class="dim">–</span>', `<span class="num">${p.pos}${r.posRank}</span>`, `<span class="num">${n1(r.ppg)}</span>`, `<span class="num">${p.avail === 'bye' ? 'bye' : n1(p.proj)}</span>`, `<span class="num">${n1(r.games)}</span>`, `<span class="num">${n0(r.ros)}</span>`, `<span class="num dim">${p.adp ? n0(p.adp[0]) : '–'}</span>`];
+      const own = dyn ? r.dyn : r.value;
+      const mcell = mv == null ? '<span class="dim">–</span>' : `<span class="num ${Math.abs(mv - own) >= 15 ? (mv > own ? 'pos-num' : 'neg-num') : ''}" title="What managers pay for him in real Sleeper trades (0-100). Green: the market pays more than the site's value (a sell); red: less (a buy).">${n1(mv)}</span>`;
+      const valCells = dyn
+        ? [`<span class="num"><b>${n1(r.dyn)}</b></span> ${bar(r.dyn / 100)}`, `<span class="num">${p.age ?? '–'}</span>`, `<span class="num dim">${n1(r.value)}</span>`]
+        : [`<span class="num"><b>${n1(r.value)}</b></span> ${bar(r.value / 100)}`];
+      return [`<span class="num">${dyn ? M.V.dynRank(r.pid) : r.rank}</span>`, playerName(M, r.pid, { owner: true }), ...valCells, ...(mkt ? [mcell] : []), trend, rr ? `<span class="num">${p.pos}${Math.round(rr)}</span>` : '<span class="dim">–</span>', `<span class="num">${p.pos}${r.posRank}</span>`, `<span class="num">${n1(r.ppg)}</span>`, `<span class="num">${p.avail === 'bye' ? 'bye' : n1(p.proj)}</span>`, `<span class="num">${n1(r.games)}</span>`, `<span class="num">${n0(r.ros)}</span>`, `<span class="num dim">${p.adp ? n0(p.adp[0]) : '–'}</span>`];
     }),
     { empty: 'No players match.' },
   );
@@ -44,7 +49,9 @@ function compareBody(M, ui) {
   const ids = ui.sel.filter((id) => M.snap.players[id]);
   if (ids.length < 2) return `<p class="empty">Add at least two players above to compare them side by side.</p>`;
   const rowsDef = [
-    ['League-adjusted value', (id) => M.V.value(id), (v) => n1(v), 'hi'],
+    ['League-adjusted value (rest of season)', (id) => M.V.value(id), (v) => n1(v), 'hi'],
+    ['Dynasty value (+ next 3 seasons)', (id) => M.V.dyn(id), (v) => n1(v), 'hi'],
+    ['Age', (id) => M.P(id).age ?? null, (v) => String(v), null],
     ['Overall rank', (id) => M.V.rank(id), (v) => '#' + v, 'lo'],
     ['Position rank', (id) => M.V.posRank(id), (v, id) => M.P(id).pos + v, 'lo'],
     ['Points per game (est.)', (id) => M.V.ppg(id), n1, 'hi'],
@@ -166,7 +173,7 @@ export function render(M, ctx) {
   const head = `<div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${ui.tab === k ? 'active' : ''}" data-vtab="${k}">${l}</button>`).join('')}</div><datalist id="plist">${opts}</datalist>`;
   let body = '';
   if (ui.tab === 'rank') {
-    body = card('League-adjusted rankings', `<div class="btn-row" style="margin-bottom:10px">${POS.map((p) => `<button class="tab ${ui.pos === p ? 'active' : ''}" data-vpos="${p}">${p}</button>`).join('')}<span style="flex:1"></span>${[['ALL', 'Everyone'], ['MINE', 'Mine'], ['FA', 'Free agents'], ['ROSTERED', 'Rostered']].map(([k, l]) => `<button class="tab ${ui.owner === k ? 'active' : ''}" data-vown="${k}">${l}</button>`).join('')}<input id="vq" type="search" placeholder="Search player…" value="${esc(ui.q)}" style="background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;color:var(--text);min-width:170px" aria-label="Search players" /></div><div id="rk">${rankingsBody(M, ui)}</div>${intro}`, { cls: 'flush', sub: 'Value = points above replacement over the rest of the season, adjusted for byes and health' });
+    body = card('League-adjusted rankings', `<div class="btn-row" style="margin-bottom:10px">${POS.map((p) => `<button class="tab ${ui.pos === p ? 'active' : ''}" data-vpos="${p}">${p}</button>`).join('')}<span style="flex:1"></span>${[['ALL', 'Everyone'], ['MINE', 'Mine'], ['FA', 'Free agents'], ['ROSTERED', 'Rostered']].map(([k, l]) => `<button class="tab ${ui.owner === k ? 'active' : ''}" data-vown="${k}">${l}</button>`).join('')}<input id="vq" type="search" placeholder="Search player…" value="${esc(ui.q)}" style="background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;color:var(--text);min-width:170px" aria-label="Search players" /></div><div id="rk">${rankingsBody(M, ui)}</div>${intro}`, { cls: 'flush', sub: M.mode === 'dynasty' ? 'Dynasty mode: this season\'s value plus the next three seasons (each kept at the rate players of that position and age kept value in this league, a fifth less per year), 30% trade market where loaded' : 'Redraft mode: value = points above replacement over the rest of the season, adjusted for byes and health' });
   } else if (ui.tab === 'compare') {
     body = card('Compare players', `<div class="btn-row" style="margin-bottom:12px"><input id="cmpIn" list="plist" placeholder="Type a player and press Enter…" style="background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 10px;color:var(--text);min-width:260px" aria-label="Add player to compare" /><button class="btn" id="cmpAdd">Add</button>${ui.sel.length ? '<button class="btn btn-ghost" id="cmpClear">Clear</button>' : ''}<button class="btn btn-ghost" id="cmpMine">Add my QB / FLEX options</button></div>${compareBody(M, ui)}`, { cls: '', sub: 'Up to 4 players, best number in each row highlighted' });
   } else if (ui.tab === 'keep') {

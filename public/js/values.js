@@ -8,8 +8,16 @@ import { rosHealth, xpGame, VALUE_USAGE_WEIGHT, NEXT4, BUY_SELL_GAP, PICK_POINTS
 // Three games decide the title; a judgment, not a fitted number.
 const PLAYOFF_WEEK_WEIGHT = 1.5;
 
+// Dynasty mode: a player is also worth his next three seasons. Each later season keeps the share
+// of value players of his position and age kept in this league's history (keepShare, E15), chained
+// year to year, and counts a fifth less for the wait. Young players in their first two seasons
+// do not regress in the model (judgment: E15 measured established 9+ point players only), and the
+// trade market's dynasty value, where loaded, gets a 30% say (judgment).
+export const DYNASTY = { years: 3, discount: 0.8, rookieExp: 1, rookieKeep: 1.0, marketWeight: 0.3 };
+
 export function buildValues(M) {
   const { snap, W, L } = M;
+  const mode = M.mode === 'dynasty' ? 'dynasty' : 'redraft';
   const finalWeek = L.settings.playoff_week_start + 2;
   const regEnd = L.settings.playoff_week_start - 1;
   // Weeks 15-17 only matter to a team that gets there: weight them by that team's playoff chance.
@@ -162,6 +170,36 @@ export function buildValues(M) {
   const posCount = {};
   rows.forEach((r) => ((posCount[r.pos] = (posCount[r.pos] || 0) + 1), (r.posRank = posCount[r.pos])));
 
+  // ---- dynasty value: this season plus the next three ----
+  const seasonWk = L.settings.playoff_week_start - 1;
+  const futureOf = (pid, r) => {
+    const p = M.P(pid);
+    let keep = 1;
+    const out = [];
+    for (let y = 1; y <= DYNASTY.years; y++) {
+      const age = p.age ? p.age + y - 1 : null;
+      const young = (p.exp ?? 9) + y - 1 <= DYNASTY.rookieExp;
+      keep *= young ? DYNASTY.rookieKeep : keepShare(p.pos, age);
+      out.push(Math.max(0, r.ppg * keep - (rep[r.pos] || 0)) * seasonWk * DYNASTY.discount ** y);
+    }
+    return out;
+  };
+  for (const r of rows) {
+    r.future = futureOf(r.pid, r);
+    r.dynVorp = r.vorp + sum(r.future);
+  }
+  const maxD = Math.max(...rows.map((r) => r.dynVorp), 1);
+  for (const r of rows) {
+    const site = (r.dynVorp / maxD) * 100;
+    const mk = snap.players[r.pid]?.mktD?.v;
+    r.dynSite = Math.round(site * 10) / 10;
+    r.dyn = Math.round((mk != null ? (1 - DYNASTY.marketWeight) * site + DYNASTY.marketWeight * mk : site) * 10) / 10;
+  }
+  const dynRank = {};
+  [...rows].sort((a, b) => b.dyn - a.dyn).forEach((r, i) => (dynRank[r.pid] = i + 1));
+  // the value every decision uses: rest of season in redraft, dynasty value in dynasty
+  const mv = (pid) => (mode === 'dynasty' ? by[pid]?.dyn ?? 0 : by[pid]?.value ?? 0);
+
   // Buy / hold / sell: is he scoring above or below what his volume supports? (backtest E12)
   function signal(pid) {
     const p = M.P(pid);
@@ -188,7 +226,8 @@ export function buildValues(M) {
   // points above replacement from this league's own drafts (E15), discounted a fifth for the wait.
   const PICK_DISCOUNT = 0.8;
   const seasonWeeks = regEnd; // regular-season weeks a pick or keeper helps in next year
-  const toValue = (pointsAboveRep) => Math.round((pointsAboveRep / maxV) * 1000) / 10;
+  // picks sit on the same scale as the mode's values (dynasty values have a larger top)
+  const toValue = (pointsAboveRep) => Math.round((pointsAboveRep / (mode === 'dynasty' ? maxD : maxV)) * 1000) / 10;
   const pickValue = (round) => (PICK_POINTS[round] ? toValue(PICK_POINTS[round] * PICK_DISCOUNT) : 0);
   // A keeper is worth what he should score above replacement next year (age-adjusted), less the
   // first-round pick he takes the place of.
@@ -202,23 +241,29 @@ export function buildValues(M) {
 
   // Trade value: league-adjusted value on the fitted curve plus a small credit for useful but
   // replaceable starters (TRADE_CURVE, E21).
-  const tvOf = (pid, curve = TRADE_CURVE) => {
-    const v = by[pid]?.value ?? 0;
+  const tvOf = (pid, curve = TRADE_CURVE, v = mv(pid)) => {
     return 100 * Math.pow(v / 100, curve.k) + curve.ppgCredit * (by[pid]?.ppg ?? 0);
   };
 
+  // Trade-market value (Dynasty Dealer, real Sleeper trades), 0-100, in the mode's format; null when not loaded.
+  const mkt = (pid) => (mode === 'dynasty' ? snap.players[pid]?.mktD ?? snap.players[pid]?.mkt : snap.players[pid]?.mkt)?.v ?? null;
   const V = {
-    rows, by, rep, games, finalWeek, weeksFor,
+    mode, rows, by, rep, games, finalWeek, weeksFor,
     rosRank: (pid) => snap.players[pid]?.ros?.ecr ?? null,
-    // Trade-market value (Dynasty Dealer, real Sleeper trades), 0-100; null when not loaded.
-    market: (pid) => snap.players[pid]?.mkt?.v ?? null,
-    marketSum: (ids) => (ids.some((id) => snap.players[id]?.mkt) ? sum(ids.map((id) => snap.players[id]?.mkt?.v ?? 0)) : null),
+    market: mkt,
+    marketSum: (ids) => (ids.some((id) => mkt(id) != null) ? sum(ids.map((id) => mkt(id) ?? 0)) : null),
+    // dynasty value (0-100) whatever the mode, its rank, and the mode's own value
+    dyn: (pid) => by[pid]?.dyn ?? 0,
+    dynRank: (pid) => dynRank[pid] ?? null,
+    future: (pid) => by[pid]?.future ?? [],
+    mv,
+    label: mode === 'dynasty' ? 'Dynasty value' : 'Rest-of-season value',
     marketSource: () => snap.meta?.market || null,
     rosExperts: (pid) => (snap.players[pid]?.ros ? rosPoints(M.P(pid).pos, snap.players[pid].ros.ecr) : null), missedGames, usagePpg, signal, pickValue, keeperValue, playoffChance,
     ppg: (pid) => by[pid]?.ppg ?? ppg(pid),
     avail,
     value: (pid) => by[pid]?.value ?? 0,
-    // trade value: league-adjusted value plus a small credit for useful-but-replaceable starters
+    // trade value: the mode's value on the trade curve plus a small credit for useful-but-replaceable starters
     tv: (pid) => tvOf(pid),
     tvCurve: tvOf,
     vorp: (pid) => by[pid]?.vorp ?? 0,
@@ -237,7 +282,8 @@ export function buildValues(M) {
     // share of his value players of his position and age kept the next season (E15); K and DEF
     // fall back to the age curve.
     tvH(pid, h = 'now') {
-      const base = tvOf(pid);
+      if (h === 'dynasty') return tvOf(pid, TRADE_CURVE, by[pid]?.dyn ?? 0);
+      const base = tvOf(pid, TRADE_CURVE, by[pid]?.value ?? 0);
       const p = M.P(pid);
       const k = ['QB', 'RB', 'WR', 'TE'].includes(p.pos) ? keepShare(p.pos, p.age) : ageFactor(p.pos, p.age);
       return h === 'future' ? base * k : h === 'balanced' ? base * (1 + k) / 2 : base;
@@ -297,7 +343,7 @@ export function buildValues(M) {
       }
       return out;
     },
-    sum: (ids) => sum(ids.map((id) => by[id]?.value ?? 0)),
+    sum: (ids) => sum(ids.map((id) => mv(id))),
     tsum: (ids) => sum(ids.map((id) => tvOf(id))),
   };
   return V;

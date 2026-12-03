@@ -293,8 +293,8 @@ export { search, GOALS };
 const chipBtn = (on, attrs, label) => `<button class="tab ${on ? 'active' : ''}" ${attrs}>${label}</button>`;
 
 export function render(M, ctx) {
-  const ui = (ctx.ui.finder ||= { partner: null, give: [], get: [], goal: 'winwin', giveN: [1, 2], getN: [1, 2], tol: 0.2, horizon: 'now', sort: 'best', upPos: 'WR', target: '', mustGive: '', protect: null, found: null, wp: '' });
-  if (!GOALS[ui.goal]) Object.assign(ui, { goal: 'winwin', giveN: [1, 2], getN: [1, 2], horizon: 'now', sort: 'best', tol: 0.2, upPos: 'WR', found: null });
+  const ui = (ctx.ui.finder ||= { partner: null, give: [], get: [], goal: 'winwin', giveN: [1, 2], getN: [1, 2], tol: 0.2, horizon: M.mode === 'dynasty' ? 'dynasty' : 'now', sort: 'best', upPos: 'WR', target: '', mustGive: '', protect: null, found: null, wp: '' });
+  if (!GOALS[ui.goal]) Object.assign(ui, { goal: 'winwin', giveN: [1, 2], getN: [1, 2], horizon: M.mode === 'dynasty' ? 'dynasty' : 'now', sort: 'best', tol: 0.2, upPos: 'WR', found: null });
   ui.giveN ||= [1, 2];
   ui.getN ||= [1, 2];
   ui.give ||= [];
@@ -322,7 +322,7 @@ export function render(M, ctx) {
       <div class="muted">You get<br /><span class="btn-row" style="margin-top:4px">${[1, 2, 3].map((n) => cnt('getN', n)).join('')}</span></div>
       ${ui.goal === 'upgrade' ? sel('fUpPos', POS4.map((p) => [p, p]), ui.upPos, 'Position') : ''}
       ${sel('fTol', [[0.1, '10%'], [0.2, '20%'], [0.3, '30%']], ui.tol, 'Max value gap')}
-      ${sel('fHor', [['now', 'Win now'], ['balanced', 'Balanced'], ['future', 'Future (age-weighted)']], ui.horizon, 'Value horizon')}
+      ${sel('fHor', [['now', 'Win now'], ['balanced', 'Balanced'], ['future', 'Next season (age-weighted)'], ['dynasty', 'Dynasty (this + next 3 seasons)']], ui.horizon, 'Value horizon')}
       ${sel('fSort', [['best', 'Best overall'], ['balanced', 'Most balanced'], ['accept', 'Most likely accepted']], ui.sort, 'Sort')}
     </div>
     <div class="btn-row" style="align-items:flex-end;margin-bottom:12px">

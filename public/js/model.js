@@ -51,7 +51,9 @@ function rng(seed) {
   };
 }
 
-export function buildModel(snap, rosterId, now = Date.now(), hist = null) {
+export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts = {}) {
+  // valuation mode: 'redraft' (rest of this season) or 'dynasty' (this season + the next three)
+  const mode = opts.mode === 'dynasty' ? 'dynasty' : 'redraft';
   const W = snap.meta.week;
   const L = snap.league;
   const cfgLeague = L.settings;
@@ -869,10 +871,11 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null) {
   // The shared rest-of-season player value (values.js, 0-100). 0 when values cannot be built
   // (a partial snapshot), so callers fall back to their own tiebreaks.
   let _vOk = true;
+  // the mode's value: rest of season (redraft) or dynasty value, both 0-100 (values.js)
   function valueOf(pid) {
     if (!_vOk || !pid) return 0;
     try {
-      return M.V.value(pid);
+      return M.V.mv(pid);
     } catch {
       _vOk = false;
       return 0;
@@ -1020,7 +1023,8 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null) {
       .map((c) => {
         const why = [];
         if (c.p.trend?.add && c.p.trend.add.rank <= 40) why.push('trending add');
-        if ((c.p.exp ?? 9) <= 1 && (c.p.proj || 0) >= 3) why.push('young, ascending');
+        // Youth is a reason only in dynasty: in redraft a young player alone gained 0.9 points (E20).
+        if (mode === 'dynasty' && (c.p.exp ?? 9) <= 2 && ((c.p.proj || 0) >= 3 || (c.p.snpTrend ?? 0) >= 5)) why.push(`young (year ${(c.p.exp ?? 0) + 1}) — dynasty stash${valueOf(c.id) >= 1 ? `, value ${valueOf(c.id).toFixed(1)}` : ''}`);
         if (c.p.avail === 'out' && (c.p.ppg || 0) >= 10) why.push(`stash — ${c.p.eff}, averaged ${c.p.ppg.toFixed(1)}`);
         if (c.p.snpTrend != null && c.p.snpTrend >= 5) why.push('snaps up');
         return { c, why, score: why.length * 3 + (c.p.ppg3 || 0) * 0.3 + (c.p.trend?.add ? 40 - c.p.trend.add.rank : 0) * 0.1 };
@@ -1226,7 +1230,7 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null) {
   }
 
   const M = {
-    snap, now, W, me, opp, teams, teamBy, L, slotNames, maxRoster, irSlots,
+    mode, snap, now, W, me, opp, teams, teamBy, L, slotNames, maxRoster, irSlots,
     P, val, solve, lineup, canStartNow, slotEligible,
     posture, margin, myOpt, oppOpt,
     swaps, startSit, tiebreakFor: tiebreak, qCall, problems, injuryRows, fallbackFor, nextManUp, irAllowed,

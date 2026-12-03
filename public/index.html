@@ -20,7 +20,9 @@
       <div class="top-mid" id="clocks"></div>
       <div class="top-right">
         <button class="btn btn-ghost menu-btn" id="menuBtn" aria-expanded="false" aria-controls="nav" aria-label="Open menu">☰ Menu</button>
-        <label class="viewas">Viewing <select id="teamSelect" aria-label="Team to view"></select></label>
+        <label class="viewas" hidden><span class="vl">League</span> <select id="leagueSelect" aria-label="League to view"></select></label>
+        <label class="viewas"><span class="vl">Viewing</span> <select id="teamSelect" aria-label="Team to view"></select></label>
+        <label class="viewas"><span class="vl">Mode</span> <select id="modeSelect" aria-label="Valuation mode"><option value="redraft">Redraft</option><option value="dynasty">Dynasty</option></select></label>
         <button class="btn" id="refresh" title="Pull fresh data from Sleeper and ESPN">↻ Refresh</button>
         <a class="btn btn-ghost" id="sleeperLink" href="#" target="_blank" rel="noopener" title="Open league in Sleeper">Sleeper ↗</a>
         <span class="fresh" id="fresh"></span>

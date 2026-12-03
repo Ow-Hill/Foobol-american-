@@ -172,6 +172,7 @@ export function render(M, ctx) {
       <div class="grid g2" style="margin-top:12px">
         <div class="kpi"><small>Your lineup, rest of season</small><b class="${deal.rosMe >= 0 ? 'pos-num' : 'neg-num'}">${signed(deal.rosMe)} pts</b><span>${signed(deal.dMe)} a week in a typical week · playoff weeks weighted by your ${pct(M.V.playoffChance(M.me.id))} chance of playing in them</span></div>
         <div class="kpi"><small>${esc(partner.owner)}'s lineup, rest of season</small><b class="${deal.rosThem >= 0 ? 'pos-num' : 'neg-num'}">${signed(deal.rosThem)} pts</b><span>${signed(deal.dThem)} a week · weighted by their ${pct(M.V.playoffChance(partner.id))} playoff chance</span></div>
+        ${M.mode === 'dynasty' ? dynastyKpi(M, give, get) : ''}
         <div class="kpi"><small>Your best lineup (this week)</small><b>${n1(ev.mine.before)} → ${n1(ev.mine.after)}</b><span class="${ev.mine.delta >= 0 ? 'pos-num' : 'neg-num'}">${signed(ev.mine.delta)} pts · roster ${ev.rosterAfter}/${ev.rosterMax}${ev.rosterAfter > ev.rosterMax ? ' — over the limit, a drop is required' : ''}</span></div>
         <div class="kpi"><small>${esc(partner.owner)}'s best lineup</small><b>${n1(ev.theirs.before)} → ${n1(ev.theirs.after)}</b><span class="${ev.theirs.delta >= 0 ? 'pos-num' : 'neg-num'}">${signed(ev.theirs.delta)} pts · playoff odds ${pct(theirOdds.playoff)}</span></div>
       </div>
@@ -272,4 +273,14 @@ export function mount(root, M, ctx) {
     ui.get = [];
     ctx.rerender();
   });
+}
+
+// Dynasty mode: the long view next to the lineup math. Value is this season plus the next three
+// (values.js DYNASTY); a deal can cost lineup points now and still win the next three years.
+function dynastyKpi(M, give, get) {
+  const sum = (ids) => ids.reduce((s, id) => s + M.V.dyn(id), 0);
+  const d = sum(get) - sum(give);
+  const age = (ids) => (ids.length ? ids.map((id) => M.P(id).age).filter(Boolean) : []);
+  const avgAge = (ids) => { const a = age(ids); return a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '–'; };
+  return `<div class="kpi"><small>Dynasty value (this season + next three)</small><b class="${d >= 0 ? 'pos-num' : 'neg-num'}">${d >= 0 ? '+' : ''}${d.toFixed(1)}</b><span>You give ${sum(give).toFixed(1)} (avg age ${avgAge(give)}) · you get ${sum(get).toFixed(1)} (avg age ${avgAge(get)})</span></div>`;
 }
