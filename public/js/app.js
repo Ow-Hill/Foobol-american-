@@ -12,6 +12,7 @@ import * as values from './views/values.js';
 import * as finder from './views/finder.js';
 import * as offseason from './views/offseason.js';
 import * as path from './views/path.js';
+import * as mustwin from './views/mustwin.js';
 import * as report from './views/report.js';
 import * as historian from './views/historian.js';
 import * as recap from './views/recap.js';
@@ -27,6 +28,7 @@ import * as liveView from './views/live.js';
 const ROUTES = [
   { section: 'This week' },
   { id: 'briefing', label: 'Briefing', ico: '◉', mod: briefing },
+  { id: 'mustwin', label: 'Must-win', ico: '‼', mod: mustwin },
   { id: 'lineup', label: 'Lineup', ico: '▤', mod: lineup },
   { id: 'live', label: 'Live', ico: '◎', mod: liveView },
   { id: 'injuries', label: 'Injuries', ico: '✚', mod: injuries },
@@ -258,7 +260,10 @@ function renderView() {
   const stale = meta.staleSince
     ? `<div class="callout warn" role="status" style="margin-bottom:14px"><b>Showing saved data from ${esc(ago(meta.staleSince, Date.now()))}</b>Live league data could not be loaded (${esc(meta.staleReason || 'source unavailable')}). Statuses, lineups and news may have changed since — refresh before acting.</div>`
     : '';
-  viewEl.innerHTML = stale + route.mod.render(M, ctx);
+  const over = M.weekOver
+    ? `<div class="callout bad" role="status" style="margin-bottom:14px"><b>This data is for Week ${M.W}, and every Week ${M.W} game is over</b>${meta.staleSince ? `It is saved data: Week ${M.W + 1} lineups, pickups and odds are not loaded yet. Refresh on a computer that can reach Sleeper before acting.` : `Sleeper still lists Week ${M.W} as the current week. Lineup and pickup advice moves to Week ${M.W + 1} as soon as Sleeper does; refresh then.`}</div>`
+    : '';
+  viewEl.innerHTML = stale + over + route.mod.render(M, ctx);
   route.mod.mount?.(viewEl, M, ctx);
   updateNavActive();
   document.querySelector('#nav a.active')?.scrollIntoView({ block: 'nearest' });
