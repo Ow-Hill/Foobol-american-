@@ -52,8 +52,6 @@ function rng(seed) {
 }
 
 export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts = {}) {
-  // valuation mode: 'redraft' (rest of this season) or 'dynasty' (this season + the next three)
-  const mode = opts.mode === 'dynasty' ? 'dynasty' : 'redraft';
   const W = snap.meta.week;
   const L = snap.league;
   const cfgLeague = L.settings;
@@ -63,6 +61,9 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
   const slotNames = L.rosterPositions.filter((p) => p !== 'BN');
   const maxRoster = L.rosterPositions.length + (cfgLeague.reserve_slots || 0) + (cfgLeague.taxi_slots || 0);
   const irSlots = cfgLeague.reserve_slots || 0;
+
+  // valuation mode: 'redraft' (rest of this season) or 'dynasty' (this season + the next three)
+  const mode = opts.mode === 'dynasty' ? 'dynasty' : 'redraft';
 
   // ---------- schedule index ----------
   const gameIdx = {};
@@ -1230,7 +1231,7 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
   }
 
   const M = {
-    mode, snap, now, W, me, opp, teams, teamBy, L, slotNames, maxRoster, irSlots,
+    snap, now, W, me, opp, teams, teamBy, L, slotNames, maxRoster, irSlots,
     P, val, solve, lineup, canStartNow, slotEligible,
     posture, margin, myOpt, oppOpt,
     swaps, startSit, tiebreakFor: tiebreak, qCall, problems, injuryRows, fallbackFor, nextManUp, irAllowed,
@@ -1239,6 +1240,7 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
     deadlineAt, acceptBy, deadlinePassed, deadlineWeek: dl, nextWaiverRun, waiverDayName,
     ownerName, chipOwner, lastName, gameFor, isBye, weekScores, posMedian, profile, dayLabel, kick,
   };
+  M.mode = mode;
   let _V = null;
   Object.defineProperty(M, 'V', { get: () => (_V ||= buildValues(M)) });
   return M;
