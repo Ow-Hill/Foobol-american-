@@ -79,6 +79,7 @@ requests for whoever calls it. Ten wrong passwords lock that visitor out for 10 
 | Page | Skill it follows | What it does |
 | --- | --- | --- |
 | Briefing | command-center | Ranked decision brief (act / this week / watch) with evidence, hard problems, this week's matchup, clocks, roster news, league wire |
+| Must-win | season-planner | For the last regular-season weeks: a to-do list ordered by deadline, what each game is worth to your playoff odds (odds if you win vs lose), pickups and blocks priced in playoff odds across this week and next (after the suggested drop), and this week's starters in kickoff order with what to settle before each locks |
 | Lineup | lineup-call | Best legal lineup, Clear / Lean / Toss-up calls, tiebreak order, conditional calls |
 | Live | lineup-call | Game-day scoreboard: live points, what's still to come from each starter (projection × share of his game left), a win chance that moves with the games, starters ruled out before their game locks with who to swap in, and every league matchup with who to root for. Refreshes every minute while games are on |
 | Injuries | injury-triage | Sleeper vs ESPN labels with times, most-severe-wins rule, league IR rules, IR lock, next man up |
