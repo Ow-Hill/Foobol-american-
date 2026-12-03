@@ -4,6 +4,7 @@ import { esc, n1 } from '../util.js';
 import { card, table } from '../ui.js';
 import { TRACK as T } from '../track-data.js';
 import { BANDS, RIPPLE } from '../fitted.js';
+import { challengeCard } from './challengebox.js';
 
 const pc = (v) => (v == null || Number.isNaN(v) ? '–' : Math.round(v * 100) + '%');
 const delta = (now, was, lowerIsBetter = true) => {
@@ -97,6 +98,6 @@ function limits() {
 }
 
 export function render(M) {
-  return `${live(M)}${scorecard()}${startSit()}${winOdds()}${ripple()}${tags()}${limits()}
+  return `${live(M)}${card('You vs the site', `<div style="padding:12px 16px">${challengeCard(M)}</div>`, { cls: 'flush', sub: 'Your challenges to the site\'s calls, and who turned out right once the games were played' })}${scorecard()}${startSit()}${winOdds()}${ripple()}${tags()}${limits()}
     <p class="source">Method and every table: docs/backtest-report.md and docs/backtest/. Re-run with <code>npm run backtest</code>.</p>`;
 }

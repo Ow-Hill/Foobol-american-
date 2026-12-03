@@ -146,13 +146,13 @@ export function checklist(M, mw) {
       items.push({ by: firstKick([c.start]), tab: 'lineup', text: `Start ${nm(c.start)} at ${c.slot} (slot is empty or ruled out).`, sev: 'critical' });
       continue;
     }
-    items.push({ by: firstKick([c.start, c.bench]), tab: 'lineup', text: `Start ${nm(c.start)} over ${nm(c.bench)} (${c.gap >= 0 ? '+' : ''}${c.gap.toFixed(1)} projected).`, sev: c.gap >= 3 ? 'critical' : 'warn' });
+    items.push({ by: firstKick([c.start, c.bench]), tab: 'lineup', text: `Start ${nm(c.start)} over ${nm(c.bench)} (${c.gap >= 0 ? '+' : ''}${c.gap.toFixed(1)} projected).`, sev: c.gap >= 3 ? 'critical' : 'warn', ch: `start|${c.start}|${c.bench}` });
   }
   const best = mw.pickups[0];
   if (best && best.dOdds >= 0.005) {
     const w0 = best.byWeek.find((b) => b.gain > 0.05);
     const dropTxt = best.drop.pid ? `, drop ${nm(best.drop.pid)}` : '';
-    items.push({ by: null, tab: 'waivers', text: `${best.waivers ? 'Claim' : 'Add'} ${nm(best.id)}${best.waivers ? ` (on waivers until ${weekday(M, best.until)})` : ''}${dropTxt}: +${(best.dOdds * 100).toFixed(1)} pts of playoff odds${w0 ? ` (+${w0.gain.toFixed(1)} in Week ${w0.wk})` : ''}.`, sev: best.dOdds >= 0.01 ? 'critical' : 'warn' });
+    items.push({ by: null, tab: 'waivers', text: `${best.waivers ? 'Claim' : 'Add'} ${nm(best.id)}${best.waivers ? ` (on waivers until ${weekday(M, best.until)})` : ''}${dropTxt}: +${(best.dOdds * 100).toFixed(1)} pts of playoff odds${w0 ? ` (+${w0.gain.toFixed(1)} in Week ${w0.wk})` : ''}.`, sev: best.dOdds >= 0.01 ? 'critical' : 'warn', ch: `add|${best.id}|` });
   }
   const blk = mw.blocks.find((b) => b.dOdds >= 0.005 && (!best || b.id !== best.id));
   if (blk) items.push({ by: null, tab: 'mustwin', text: `Consider grabbing ${nm(blk.id)} before ${blk.opp.owner} does: he adds ${blk.gain.toFixed(1)} to their Week ${blk.wk} lineup.`, sev: 'info' });

@@ -24,6 +24,7 @@ import * as managers from './views/managers.js';
 import * as draft from './views/draft.js';
 import * as track from './views/track.js';
 import * as liveView from './views/live.js';
+import { openChallenge } from './views/challengebox.js';
 
 const ROUTES = [
   { section: 'This week' },
@@ -344,6 +345,16 @@ function renderView() {
   window.scrollTo(0, scroll);
 }
 
+// Save a choice made in the Challenge dialog; returns the re-scored record.
+async function postChallenge(body) {
+  const q = state.leagueId ? '?league=' + encodeURIComponent(state.leagueId) : '';
+  const res = await fetch('/api/challenges' + q, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || res.statusText);
+  if (state.snap) state.snap.challengeRecord = j.record;
+  return j.record;
+}
+
 function go(id) {
   if (location.hash !== '#/' + id) location.hash = '#/' + id;
   else onRoute();
@@ -401,6 +412,11 @@ document.addEventListener('click', (e) => {
     return copyText(sh.dataset.share, sh);
   }
   if (e.target.closest('[data-print]')) return window.print();
+  const ch = e.target.closest('[data-challenge]');
+  if (ch && state.M) {
+    e.preventDefault();
+    return openChallenge(state.M, ch.dataset.challenge, { post: postChallenge, onRecord: () => state.route === 'track' && renderView() });
+  }
   if (e.target.closest('[data-act="retry"]')) return load();
 });
 $('#refresh').addEventListener('click', () => load(true));

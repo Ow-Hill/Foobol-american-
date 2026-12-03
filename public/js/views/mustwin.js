@@ -5,6 +5,7 @@ import { esc, n1, pct, signed, fmtKick, fmtDayTime } from '../util.js';
 import { card, table, bar, statusChip } from '../ui.js';
 import { mustWin, checklist } from '../mustwin.js';
 import { WIN } from '../fitted.js';
+import { challengeBtn } from './challengebox.js';
 
 function compute(M) {
   if (M._mw !== undefined) return M._mw;
@@ -48,7 +49,7 @@ export function render(M) {
   </div>`;
 
   const todo = mw.checklist.length
-    ? `<ol class="mw-todo" style="margin:0;padding-left:20px">${mw.checklist.map((c) => `<li style="margin:6px 0"><span class="chip ${c.sev === 'critical' ? 'chip-red' : c.sev === 'warn' ? 'chip-amber' : ''}">${c.by && c.by > M.now ? `by ${esc(fmtDayTime(c.by))}` : 'now'}</span> ${esc(c.text)} <a href="#/${c.tab}" class="dim" style="font-size:12px">${esc(c.tab)} ›</a></li>`).join('')}</ol>`
+    ? `<ol class="mw-todo" style="margin:0;padding-left:20px">${mw.checklist.map((c) => `<li style="margin:6px 0"><span class="chip ${c.sev === 'critical' ? 'chip-red' : c.sev === 'warn' ? 'chip-amber' : ''}">${c.by && c.by > M.now ? `by ${esc(fmtDayTime(c.by))}` : 'now'}</span> ${esc(c.text)} <a href="#/${c.tab}" class="dim" style="font-size:12px">${esc(c.tab)} ›</a>${c.ch ? challengeBtn(...c.ch.split('|'), 'Challenge') : ''}</li>`).join('')}</ol>`
     : '<p class="empty">Nothing to do: your best lineup is set and no free agent moves your odds.</p>';
 
   const stakes = table(

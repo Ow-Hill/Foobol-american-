@@ -9,6 +9,7 @@ const { buildHistory } = require('./lib/history');
 const { playerNews: fetchPlayerNews } = require('./lib/playernews');
 const { checkAlerts, refreshDue } = require('./lib/alerts');
 const { recordCalls } = require('./lib/calls');
+const { recordChallenge, removeChallenge, scoreChallenges } = require('./lib/challenges');
 const { makeAuth } = require('./lib/auth');
 const draftLive = require('./lib/draftlive');
 const { listLeagues, mergeLeagues, configFor } = require('./lib/leagues');
@@ -100,6 +101,10 @@ async function getSnapshot(force, lc = cfg) {
     .then(async (s) => {
       // the site's own lineup calls, logged and scored (never allowed to break the build)
       if (st.home) s.callsRecord = await recordCalls(s, cfg.defaultRosterId).catch(() => null);
+      // your challenges to the site's advice, scored the same way (Track record page)
+      try {
+        s.challengeRecord = scoreChallenges(s, lc.leagueId);
+      } catch {}
       st.snap = s;
       st.snapAt = Date.now();
       saveLast(st, s);
@@ -138,6 +143,29 @@ async function getHistory(lc = cfg) {
 }
 const homeStore = () => store(cfg);
 
+// A small JSON request body (the challenge log is the only thing the page writes).
+function readJson(req, limit = 4096) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error('too large'));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
 function send(req, res, status, body, type) {
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
   const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache' };
@@ -167,6 +195,20 @@ const server = http.createServer(async (req, res) => {
       if (!lc) return send(req, res, 404, JSON.stringify({ error: 'That league is not on this site\'s list. Add it to "leagues" in config.json.' }), MIME['.json']);
       const body = url.pathname === '/api/snapshot' ? await getSnapshot(url.searchParams.get('fresh') === '1', lc) : await getHistory(lc);
       return send(req, res, 200, JSON.stringify(body), MIME['.json']);
+    }
+    if (url.pathname === '/api/challenges') {
+      const lc = await leagueCfg(url);
+      if (!lc) return send(req, res, 404, JSON.stringify({ error: 'Unknown league' }), MIME['.json']);
+      if (req.method === 'POST') {
+        const body = await readJson(req).catch(() => null);
+        if (!body) return send(req, res, 400, JSON.stringify({ error: 'Expected a small JSON body' }), MIME['.json']);
+        const r = body.remove ? removeChallenge(body, lc.leagueId) : recordChallenge(body, lc.leagueId);
+        if (r.error) return send(req, res, 400, JSON.stringify(r), MIME['.json']);
+      }
+      const s = store(lc).snap || (await getSnapshot(false, lc));
+      const record = scoreChallenges(s, lc.leagueId);
+      if (store(lc).snap) store(lc).snap.challengeRecord = record;
+      return send(req, res, 200, JSON.stringify({ record }), MIME['.json']);
     }
     if (url.pathname === '/api/news') {
       const pid = url.searchParams.get('pid');

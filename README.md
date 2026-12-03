@@ -132,6 +132,19 @@ day's first kickoff, naming the bench player to start. These go out during quiet
 the site open (the computer still has to be on). Changes found during quiet hours are sent when
 they end. The Season page's calendar file adds a reminder two hours before each of those game days.
 
+## Challenge the advice ("what about X instead?")
+
+Every call on the Lineup, Waivers and Must-win pages has a **Challenge** button (bench players
+get "Start him over …?"). Name the player you would rather start, add or drop and the dialog shows
+both side by side on the numbers the site used (projection, range, health, implied total,
+kickoff, snaps, value; for adds and drops the lineup points over this week, next week and the
+fantasy playoffs), a verdict on the site's own rules, what going your way costs in points and win
+chance, and what would change the answer. "Ask Claude about it" copies a prompt for questions the
+numbers can't answer. Say which way you went (with a reason) and it is logged to
+`data/challenges.json` and scored after the games: the Track record page's **You vs the site**
+card shows whether your overrides or the site's calls did better. Logic in `public/js/challenge.js`
+and `lib/challenges.js`.
+
 ## How good is the advice? (Track record)
 
 The **Track record** page shows how the site's calls have done: this season's own lineup calls,

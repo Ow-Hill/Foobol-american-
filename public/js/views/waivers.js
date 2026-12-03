@@ -4,6 +4,7 @@ import { card, table, playerName, secondOpinionBtn, statusChip } from '../ui.js'
 import { waiverIntel, VERDICT_LABEL, waiverSystem, faabBid } from '../waiverintel.js';
 import { BENCHMARKS, SOURCES, fmtMetric } from '../advstats.js';
 import { windTxt, wxTxt } from './lineup.js';
+import { challengeBtn } from './challengebox.js';
 
 const tierName = { 1: 'Smash', 2: 'Conditional', 3: 'Free agency', 4: 'Free agency' };
 const tierHelp = {
@@ -48,11 +49,11 @@ function scanRow(M, r) {
   return `<div class="tier-row">
     <div><span class="chip ${VERDICT_CLS[r.verdict]}">${esc(VERDICT_LABEL[r.verdict])}</span><div class="score" title="Scanner score, 0–100: gain 30 (this week's lineup gain or rest-of-season value gain, the larger), news 25, usage 20, trend 15, Sleeper adds 10; health scales it. Not the player value.">${r.score}</div><div class="dim" style="font-size:11px">scanner</div></div>
     <div>
-      <div>${playerName(M, r.id)} <span class="chip chip-tier${r.tier}">T${r.tier}</span> <span class="chip conf-${r.confidence}" title="How many of stats, news, market and lineup gain agree">${r.confidence} confidence</span></div>
+      <div>${playerName(M, r.id)} ${r.verdict !== 'avoid' ? challengeBtn('add', r.id, '', 'Challenge') : ''} <span class="chip chip-tier${r.tier}">T${r.tier}</span> <span class="chip conf-${r.confidence}" title="How many of stats, news, market and lineup gain agree">${r.confidence} confidence</span></div>
       ${signalLines(r)}
       ${advLine(r)}
       <div class="why"><span class="dim">${esc(r.trigger)}</span></div>
-      ${r.drop ? `<div class="drop">${r.drop.none ? '✓ ' : '↳ '}${esc(r.drop.text)}</div>` : ''}
+      ${r.drop ? `<div class="drop">${r.drop.none ? '✓ ' : '↳ '}${esc(r.drop.text)}${r.drop.pid ? challengeBtn('drop', r.drop.pid, '', 'Drop someone else?') : ''}</div>` : ''}
       ${r.faab && r.faab.bid > 0 ? `<div class="drop" title="${esc(r.faab.why)}">💲 Suggested bid <b>$${r.faab.bid}</b> <span class="dim">${esc(r.faab.why)}</span></div>` : ''}
     </div>
     <div class="stats">${M.mode === 'dynasty' ? 'dyn' : 'value'} <b>${n1(r.value)}</b><br /><b>${n1(p.proj)}</b> proj<br />${p.avail === 'bye' ? 'BYE' : p.game ? `${p.game.home ? 'vs' : '@'} ${esc(p.game.opp)}` : '–'}<br />next: ${p.projNext != null ? n1(p.projNext) : '–'}</div>
@@ -79,12 +80,12 @@ function candRow(M, c, w, I) {
   return `<div class="tier-row">
     <div><span class="chip chip-tier${tier}">T${tier} · ${tierName[tier]}</span></div>
     <div>
-      <div>${playerName(M, c.id)} ${clear}</div>
+      <div>${playerName(M, c.id)} ${clear} ${challengeBtn('add', c.id, '', 'What about someone else?')}</div>
       ${why.length ? `<div class="why">${why.join(' — ')}</div>` : ''}
       <div class="why">${usage.join(' · ')}</div>
       ${r && (r.tier !== c.tier || r.news.length || r.vacancy) ? `<div class="why">Scanner: <b>${esc(VERDICT_LABEL[r.verdict])}</b>${r.tier !== c.tier ? ` (moved from T${c.tier})` : ''}${(r.vacancy || r.risks[0] || r.reasons[0]) ? ' — ' + esc(r.vacancy ? r.reasons[0].text : (r.risks[0] || r.reasons[0]).text) : ''}</div>` : ''}
       <div class="why">Fills: ${c.impact >= 0.5 ? `your lineup this week (${signed(c.impact)} pts)` : c.impactNext >= 0.5 ? `Week ${M.W + 1} (${signed(c.impactNext)} pts)` : 'depth — no lineup spot right now'}. <span class="dim">${revisit}</span></div>
-      <div class="drop">${c.drop.none ? '✓ ' : '↳ '}${esc(c.drop.text)}${c.value != null ? ` <span class="dim" title="${esc(M.V.label)} (Values page), after the drop">· value ${signed(c.net)} net</span>` : ''}${c.tier === 3 && c.impact >= 1 && c.net < 0 ? ` <span class="chip chip-amber" title="Helps this week but is worth less than the player he replaces${M.mode === 'dynasty' ? ' as a dynasty asset' : ' for the rest of the season'}">not worth priority</span>` : ''}</div>
+      <div class="drop">${c.drop.none ? '✓ ' : '↳ '}${esc(c.drop.text)}${c.value != null ? ` <span class="dim" title="${esc(M.V.label)} (Values page), after the drop">· value ${signed(c.net)} net</span>` : ''}${c.tier === 3 && c.impact >= 1 && c.net < 0 ? ` <span class="chip chip-amber" title="Helps this week but is worth less than the player he replaces${M.mode === 'dynasty' ? ' as a dynasty asset' : ' for the rest of the season'}">not worth priority</span>` : ''}${c.drop.pid ? challengeBtn('drop', c.drop.pid, '', 'Drop someone else?') : ''}</div>
     </div>
     <div class="stats"><b>${n1(p.proj)}</b> proj<br />${esc(opp)}<br />next: ${nextTxt}${c.value != null ? `<br />${M.mode === 'dynasty' ? 'dyn' : 'value'} <b>${n1(c.value)}</b>` : ''}${bid && bid.bid > 0 ? `<br /><b title="${esc(bid.why)}">bid $${bid.bid}</b>` : ''}</div>
   </div>`;
