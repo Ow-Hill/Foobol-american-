@@ -50,7 +50,8 @@ export function waiverSystem(M) {
 export const FAAB_SHARE = { 1: 0.25, 2: 0.1, 3: 0.03, 4: 0.01 };
 export function faabBid(M, r, sys = waiverSystem(M)) {
   if (sys.kind !== 'faab' || !sys.left) return null;
-  const finalWeek = (M.L.settings.playoff_week_start || 15) + 2;
+  const pw = M.snap.meta?.playoffWeeks;
+  const finalWeek = pw?.length ? Math.max(...pw) : (M.L.settings.playoff_week_start || 15) + 2;
   const weeksLeft = Math.max(1, finalWeek - M.W + 1);
   const late = Math.min(3, Math.max(1, 6 / weeksLeft));
   let share = (FAAB_SHARE[r.tier] ?? 0.01) * late;

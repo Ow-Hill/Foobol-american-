@@ -1,4 +1,5 @@
 import { esc, n1, signed, fmtDay, fmtDayTime, ago } from '../util.js';
+import { leagueFormat, playoffSpan } from '../format.js';
 import { card, table, playerName, secondOpinionBtn, statusChip } from '../ui.js';
 import { waiverIntel, VERDICT_LABEL, waiverSystem, faabBid } from '../waiverintel.js';
 import { BENCHMARKS, SOURCES, fmtMetric } from '../advstats.js';
@@ -161,8 +162,8 @@ export function render(M, ctx) {
       ${group(M, 'Handcuff stashes', 'The next man up behind your starting backs', w.groups.cuffs, w, 'No unrostered handcuffs for your backs.', I)}
       ${group(M, 'Lottery tickets', M.mode === 'dynasty' ? 'Trending, young with a growing role (dynasty value), or a talented player stashable on IR' : 'Trending, or a talented player stashable on IR (youth alone is not a reason in redraft)', w.groups.lottery, w, 'Nothing interesting beyond the lists above.', I)}
       <div class="grid g2">
-        ${card('Defense streams', streamTable(M, w.streams.DEF, 'DEF'), { cls: 'flush', sub: 'Opponent team total under ~20.5 is a soft spot (this league pays +10 for a shutout, −4 at 35+)' })}
-        ${card('Kicker streams', streamTable(M, w.streams.K, 'K'), { cls: 'flush', sub: 'Long-range kickers in domes or calm weather earn more (4/5/6 for 40+/50+/60+)' })}
+        ${card('Defense streams', streamTable(M, w.streams.DEF, 'DEF'), { cls: 'flush', sub: `Opponent team total under ~20.5 is a soft spot${leagueFormat(M).def.text ? ` (this league pays ${leagueFormat(M).def.text})` : ''}` })}
+        ${card('Kicker streams', streamTable(M, w.streams.K, 'K'), { cls: 'flush', sub: leagueFormat(M).k.text ? `This league pays ${leagueFormat(M).k.text}${leagueFormat(M).k.longBonus ? ': long-range kickers in domes or calm weather earn more' : ''}` : 'Kickers by matchup and weather' })}
       </div>
       ${sourcesCard()}
       ${card('Recent drops by rivals', drops, { cls: 'flush', sub: 'Last 7 days — worth a no-cost claim if still unclaimed' })}

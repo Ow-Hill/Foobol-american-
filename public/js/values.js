@@ -18,7 +18,8 @@ export const DYNASTY = { years: 3, discount: 0.8, rookieExp: 1, rookieKeep: 1.0,
 export function buildValues(M) {
   const { snap, W, L } = M;
   const mode = M.mode === 'dynasty' ? 'dynasty' : 'redraft';
-  const finalWeek = L.settings.playoff_week_start + 2;
+  // last fantasy week: this league's own bracket (3 rounds for 6 teams, 2 for 4, longer with two-week rounds)
+  const finalWeek = Math.max(...(snap.meta.playoffWeeks?.length ? snap.meta.playoffWeeks : [L.settings.playoff_week_start + 2]));
   const regEnd = L.settings.playoff_week_start - 1;
   // Weeks 15-17 only matter to a team that gets there: weight them by that team's playoff chance.
   // (They used to count 0.6 for everyone, contender or not.)
@@ -126,7 +127,7 @@ export function buildValues(M) {
     // already reflects the injury.
     const w = ROS_CONSENSUS.weight[p.pos];
     const sp = snap.players[pid];
-    if (w != null && sp?.ros && !p.eff && v > 0) {
+    if (w != null && M.expertsFit !== false && sp?.ros && !p.eff && v > 0) {
       const r = rosPoints(p.pos, sp.ros.ecr);
       if (r != null) v = w * v + (1 - w) * r;
     }
@@ -228,15 +229,27 @@ export function buildValues(M) {
   const seasonWeeks = regEnd; // regular-season weeks a pick or keeper helps in next year
   // picks sit on the same scale as the mode's values (dynasty values have a larger top)
   const toValue = (pointsAboveRep) => Math.round((pointsAboveRep / (mode === 'dynasty' ? maxD : maxV)) * 1000) / 10;
-  const pickValue = (round) => (PICK_POINTS[round] ? toValue(PICK_POINTS[round] * PICK_DISCOUNT) : 0);
+  // PICK_POINTS was measured in a 10-team league. With another team count, a round's picks sit at
+  // different overall picks: price each round at the 10-team round its middle pick falls in
+  // (12 teams: round 1 is picks 1-12, middle 6.5, about round 1.1 of a 10-team draft).
+  const pickPoints = (round) => {
+    const eq = ((round - 1) * nTeams + (nTeams + 1) / 2 - 5.5) / 10 + 1;
+    const at = (r) => (r <= 3 ? PICK_POINTS[r] : 0);
+    if (eq <= 1) return Math.min(PICK_POINTS[1] * 1.3, PICK_POINTS[1] + (1 - eq) * (PICK_POINTS[1] - PICK_POINTS[2]));
+    if (eq >= 4) return 0;
+    const lo = Math.floor(eq);
+    return at(lo) + (eq - lo) * (at(lo + 1) - at(lo));
+  };
+  const pickValue = (round) => toValue(pickPoints(round) * PICK_DISCOUNT);
   // A keeper is worth what he should score above replacement next year (age-adjusted), less the
   // first-round pick he takes the place of.
   function keeperValue(pid) {
     const p = M.P(pid);
     const r = by[pid];
-    if (!r || !PICK_POINTS[1]) return null;
+    const first = pickPoints(1);
+    if (!r || !first) return null;
     const next = Math.max(0, r.ppg * keepShare(p.pos, p.age) - (rep[p.pos] || 0)) * seasonWeeks;
-    return { points: Math.round(next), share: keepShare(p.pos, p.age), net: Math.round(next - PICK_POINTS[1]), value: toValue(Math.max(0, next - PICK_POINTS[1]) * PICK_DISCOUNT) };
+    return { points: Math.round(next), share: keepShare(p.pos, p.age), net: Math.round(next - first), value: toValue(Math.max(0, next - first) * PICK_DISCOUNT) };
   }
 
   // Trade value: league-adjusted value on the fitted curve plus a small credit for useful but
@@ -276,7 +289,7 @@ export function buildValues(M) {
       const ids = l.active.filter((id) => !rm.has(id)).concat(extra);
       return M.solve(ids, { v: (id) => ppg(id) * avail(id), can: (id) => !M.P(id).missing }).total;
     },
-    weeks,
+    weeks, pickPoints,
     ageFactor: (pid) => ageFactor(M.P(pid).pos, M.P(pid).age),
     // trade value under a horizon: win-now / balanced / future. "Future" weights a player by the
     // share of his value players of his position and age kept the next season (E15); K and DEF

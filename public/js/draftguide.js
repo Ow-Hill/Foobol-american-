@@ -13,7 +13,7 @@
 // weights below are judgment, not backtested, and say so on the page.
 import { classify } from './playernews.js';
 import { advancedOf, benchUsage, XP_GAP } from './advstats.js';
-import { xpGame } from './fitted.js';
+import { xpGame, setScoring } from './fitted.js';
 
 // ---------- judgment knobs (one place, so a backtest can replace them) ----------
 export const DRAFT_BLEND = {
@@ -196,6 +196,8 @@ export function starterSlots(slots) {
 
 // board: /api/draft/board; news: { [pid]: [headline...] } (optional)
 export function buildDraftValues(board, news = {}, now = Date.now()) {
+  // usage-based points in this draft's scoring (lib/draftlive.js scoringFor)
+  setScoring(board.scoring);
   const players = Object.values(board.pool);
   const pre = players.map((p) => ({ ...p, projPpg: p.proj && p.proj.pts > 0 ? p.proj.pts / Math.max(1, Math.min(SEASON_GAMES, p.proj.gp || SEASON_GAMES)) : 0 }));
   const prior = {};

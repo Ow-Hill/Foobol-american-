@@ -1,4 +1,5 @@
 import { esc, n1, n0, signed } from '../util.js';
+import { leagueFormat, playoffSpan } from '../format.js';
 import { card, table, playerName, statusChip, callBadge, bar, secondOpinionBtn, marketCredit } from '../ui.js';
 
 const POS = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'DEF'];
@@ -128,6 +129,8 @@ function nearestPlayer(M, value) {
   return best;
 }
 function keepersBody(M) {
+  const F = leagueFormat(M);
+  if (!F.keepers) return `<div class="callout"><b>This league keeps no players</b>It is a redraft league: every roster starts over at next year's draft, so keeper and pick values don't apply. Rest-of-season value (Rankings) is the one that matters.</div>`;
   const n = M.L.settings.max_keepers || 1;
   const mine = keeperRows(M, M.me);
   const top = mine[0];
@@ -169,7 +172,8 @@ export function render(M, ctx) {
   const ui = (ctx.ui.values ||= { tab: 'rank', pos: 'ALL', owner: 'ALL', q: '', sel: [], ss: [null, null] });
   const opts = searchable(M).slice(0, 400).map((p) => `<option value="${esc(p.n)}"></option>`).join('');
   const tabs = [['rank', 'Rankings'], ['compare', 'Compare players'], ['ss', 'Start / Sit'], ['keep', 'Keepers & picks']];
-  const intro = `<details class="how"><summary>How league-adjusted value works</summary><ul><li><b>Points per game</b> blends this week's projection (35%), last 3 games (35%) and the season average (30%), scored with <b>your league's exact scoring</b>.</li><li><b>Games left</b> counts every remaining week through the title game, minus byes; playoff weeks count 60% since only some teams get there.</li><li><b>Health</b> discounts IR (50%), Out (85%), Doubtful (92%) and Questionable (97%) — a heuristic, not a medical estimate.</li><li><b>Replacement level</b> is the best player left after all 10 teams fill QB, 2 RB, 2 WR, TE, 2 FLEX, K and DEF: QB ${n1(M.V.rep.QB)}, RB ${n1(M.V.rep.RB)}, WR ${n1(M.V.rep.WR)}, TE ${n1(M.V.rep.TE)} points a game. Value is points above that line, scaled so the top player is 100.</li></ul></details>`;
+  const F = leagueFormat(M);
+  const intro = `<details class="how"><summary>How league-adjusted value works</summary><ul><li><b>Scoring:</b> every stat line is scored with this league's rules (${esc(F.scoring)}).</li><li><b>Points per game</b> starts from recent results (last 3 games and season average, half each once he has 4 games) shrunk toward Sleeper's projection for small samples, with 35% kept on the projection; then half of it is replaced by what his usage (targets, air yards, carries, red-zone work) normally scores, and at RB/WR/TE it is blended with the experts' rest-of-season rank where that was more accurate in the backtest.</li><li><b>Games left</b> counts every remaining week through Week ${M.V.finalWeek}, minus byes; playoff weeks count 1.5× times each team's own playoff odds.</li><li><b>Health</b> is the share of remaining games players with his status and missed-game streak actually played (backtest E11).</li><li><b>Replacement level</b> is the best player left after all ${F.teams} teams fill ${esc(F.slots)}: QB ${n1(M.V.rep.QB)}, RB ${n1(M.V.rep.RB)}, WR ${n1(M.V.rep.WR)}, TE ${n1(M.V.rep.TE)} points a game${F.superflex ? ' (superflex pushes QB replacement down the list, which is why quarterbacks rank higher here)' : ''}. Value is points above that line, scaled so the top player is 100.</li>${M.mode === 'dynasty' ? '<li><b>Dynasty mode</b> adds the next three seasons: each later season keeps the share of value players of his position and age kept the next year in this league (E15), a fifth less per year of waiting; first- and second-year players do not regress; the trade market\'s dynasty value gets 30% where it loads. These weights are judgment.</li>' : ''}</ul></details>`;
   const head = `<div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${ui.tab === k ? 'active' : ''}" data-vtab="${k}">${l}</button>`).join('')}</div><datalist id="plist">${opts}</datalist>`;
   let body = '';
   if (ui.tab === 'rank') {

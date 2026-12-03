@@ -1,4 +1,5 @@
 import { esc, n1, n0, pct, ord, ago, fmtKick, fmtDay, fmtDayTime, signed } from '../util.js';
+import { leagueFormat, playoffSpan } from '../format.js';
 import { card, problemList, playerName } from '../ui.js';
 import { buildFeed } from '../newsfeed.js';
 import { feedItem } from './news.js';
@@ -84,7 +85,7 @@ export function render(M, ctx) {
     <div class="kpi"><small>Points for</small><b>${n0(me.pf)}</b><span>${ord(pfRank)} in the league</span></div>
     <div class="kpi"><small>Left on bench</small><b>${n0(left)}</b><span>${n1((me.pf / me.pp) * 100)}% efficient</span></div>
     <div class="kpi"><small>Playoff odds</small><b>${pct(o.playoff)}</b><span>bye ${pct(o.bye)} · title ${pct(o.title)}</span></div>
-    <div class="kpi"><small>Waiver priority</small><b>#${wp ?? '–'}</b><span>rolling · a won claim sends you last</span></div>
+    <div class="kpi"><small>Waiver priority</small><b>#${wp ?? '–'}</b><span>${M.L.settings.waiver_type === 2 ? `FAAB · $${Math.max(0, (Number(M.L.settings.waiver_budget) || 100) - (Number(me.faabUsed) || 0))} left` : M.L.settings.waiver_type === 1 ? 'reverse standings' : 'rolling · a won claim sends you last'}</span></div>
     <div class="kpi"><small>Roster</small><b>${me.players.length}/${M.maxRoster}</b><span>${M.irSlots - l.ir.length} IR slot${M.irSlots - l.ir.length === 1 ? '' : 's'} open</span></div>
   </div>
   <p class="source">Playoff odds come from this site's own simulation of the remaining schedule — see Season for how it works and its limits.</p>`;
@@ -93,9 +94,19 @@ export function render(M, ctx) {
   const next = l.active.map((id) => M.P(id)).filter((p) => p.game && p.game.state === 'pre').sort((a, b) => new Date(a.game.date) - new Date(b.game.date))[0];
   if (next) dates.push([`Next kickoff for your players`, `${fmtKick(next.game.date)} · ${esc(next.team)} ${next.game.home ? 'vs' : '@'} ${esc(next.game.opp)}`]);
   const clear = M.L.settings.waiver_clear_days ?? 2;
-  dates.push(['Waivers process', `${fmtDay(M.nextWaiverRun())} (${clear}-day clear, ${M.L.settings.waiver_type === 2 ? 'FAAB' : 'rolling priority'})`]);
+  dates.push(['Waivers process', `${fmtDay(M.nextWaiverRun())} (${clear}-day clear, ${leagueFormat(M).waivers})`]);
   if (M.deadlineAt) dates.push([`Trade deadline (Week ${M.deadlineWeek})`, M.deadlinePassed ? 'Passed — offseason / keeper planning only' : `Locks around ${fmtDayTime(M.deadlineAt)}, after the week's last game — accepted deals process within minutes`]);
-  dates.push([`Regular season ends`, `Week ${snap.league.settings.playoff_week_start - 1}; playoffs start Week ${snap.league.settings.playoff_week_start} (top ${snap.league.settings.playoff_teams}, top 2 get byes)`]);
+  dates.push([`Regular season ends`, `Week ${snap.league.settings.playoff_week_start - 1}; playoffs start Week ${snap.league.settings.playoff_week_start} (top ${snap.league.settings.playoff_teams}${leagueFormat(M).playoff.byes ? `, top ${leagueFormat(M).playoff.byes} get${leagueFormat(M).playoff.byes === 1 ? 's a bye' : ' byes'}` : ''}; final ${playoffSpan(leagueFormat(M)).replace(/^Weeks? /, 'Week ').replace(/^Week \d+–/, 'Week ')})`]);
+  // What the numbers on this site are built from, and how old each piece is: a gap here means a
+  // page falls back to fewer sources (no expert ranks: Sleeper projection only; no market: no Market column).
+  const mt = snap.meta || {};
+  const srcBits = [`Sleeper + ESPN pulled ${esc(ago(mt.builtAt, M.now))}${mt.staleSince ? ` <b style="color:var(--red)">(saved copy — live data failed: ${esc(mt.staleReason || 'unknown')})</b>` : ''}`];
+  srcBits.push(mt.consensus ? `expert weekly ranks for ${mt.consensus} players` : '<span style="color:var(--amber)">no expert weekly ranks this build (projections are Sleeper only)</span>');
+  if (mt.rosConsensus != null) srcBits.push(mt.rosConsensus ? `rest-of-season ranks for ${mt.rosConsensus}` : '<span style="color:var(--amber)">no rest-of-season ranks</span>');
+  srcBits.push(mt.officialReport ? `official injury report matched for ${mt.officialReport}` : 'official injury report not matched yet (Wednesday onward)');
+  if (mt.market) srcBits.push(`trade-market values from ${esc(ago(mt.market.at, M.now))}${M.mode === 'dynasty' ? (mt.market.dynasty ? ' (dynasty)' : ' <span style="color:var(--amber)">(no dynasty market: dynasty values use the site model only)</span>') : ''}`);
+  dates.push(['Data behind these numbers', srcBits.join(' · ')]);
+  dates.push(['League format', `${esc(leagueFormat(M).summary)}<br /><span class="dim">Starters: ${esc(leagueFormat(M).slots)} · values in ${leagueFormat(M).mode} mode</span>`]);
 
   return `
     <div class="page-h"><div><h1>Briefing</h1><p>${esc(me.name.trim())} · Week ${M.W} · ${crit ? `<b style="color:var(--red)">${crit} thing${crit > 1 ? 's need' : ' needs'} fixing before kickoff</b>` : 'nothing urgent'}</p></div></div>

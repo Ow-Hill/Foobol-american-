@@ -94,7 +94,9 @@ test('keepers and picks share the player value scale, and the Values page has a 
   const M = model();
   const k = M.V.keeperValue('1003');
   assert.ok(k && k.value >= 0 && k.value <= 100);
-  assert.equal(k.net, k.points - 141, 'measured against a first-round pick (PICK_POINTS[1])');
+  assert.ok(Math.abs(k.net - (k.points - M.V.pickPoints(1))) <= 1, 'measured against a first-round pick');
+  // 4 teams: round 1 is picks 1-4, earlier than a 10-team round 1 (141 points), so it is worth more
+  assert.ok(M.V.pickPoints(1) > 141 && M.V.pickPoints(1) <= 141 * 1.3);
   assert.ok(M.V.pickValue(1) > M.V.pickValue(2) && M.V.pickValue(2) > M.V.pickValue(3));
   const { render } = await import('../public/js/views/values.js');
   const html = render(M, { ui: { values: { tab: 'keep', pos: 'ALL', owner: 'ALL', q: '', sel: [], ss: [null, null] } } });

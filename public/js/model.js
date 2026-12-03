@@ -3,6 +3,9 @@
 // league IR rules, rolling waivers, Week-11 deadline, advice only.
 import { avg, sum, quantile, clamp, fmtKick, setTz } from './util.js';
 import { buildValues } from './values.js';
+import { bracketShape } from './format.js';
+export { bracketShape };
+import { setScoring } from './fitted.js';
 import { BANDS, gapGroup, gapWinRate, IMPLIED_GAP_MIN, playChance, playingHurt, WIN, NEXT_MAN_BY_WORK, rangeFor, POSTURE_TIEBREAK, FIRST_BACK, CONSENSUS, consensusPoints, WAIVER, VALUE_RULES } from './fitted.js';
 
 const SEV = { IR: 5, PUP: 5, Sus: 5, NA: 4, DNR: 4, COV: 4, Out: 4, Doubtful: 3, Questionable: 2, Probable: 1 };
@@ -64,6 +67,11 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
 
   // valuation mode: 'redraft' (rest of this season) or 'dynasty' (this season + the next three)
   const mode = opts.mode === 'dynasty' ? 'dynasty' : 'redraft';
+  // usage-based points in this league's scoring (fitted.js XP was fitted in full PPR)
+  setScoring(L.scoring);
+  // Expert ranks are turned into points on a full-PPR curve (E17, E19): in a league that pays half a
+  // point or less per catch the curve overstates receivers, so the blend is off there.
+  const expertsFit = (L.scoring?.rec ?? 1) >= 0.75;
 
   // ---------- schedule index ----------
   const gameIdx = {};
@@ -132,11 +140,11 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
       projExperts: p.ecr ? consensusPoints(p.pos, p.ecr.ecr) : null,
       proj: (() => {
         const s = p.proj?.pts ?? 0;
-        if (!p.ecr || !(s > 0) || !CONSENSUS.positions.includes(p.pos)) return s;
+        if (!expertsFit || !p.ecr || !(s > 0) || !CONSENSUS.positions.includes(p.pos)) return s;
         const e = consensusPoints(p.pos, p.ecr.ecr);
         return e == null ? s : CONSENSUS.weight * s + (1 - CONSENSUS.weight) * e;
       })(),
-      blended: !!(p.ecr && (p.proj?.pts ?? 0) > 0 && CONSENSUS.positions.includes(p.pos)),
+      blended: !!(expertsFit && p.ecr && (p.proj?.pts ?? 0) > 0 && CONSENSUS.positions.includes(p.pos)),
       projNext: p.next?.pts ?? null,
       ppg: avg(pts),
       ppg3: last3.length ? avg(last3) : null,
@@ -603,7 +611,7 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
     const ma = mu ? mu[0] : p[a].mean;
     const mb = mu ? mu[1] : p[b].mean;
     // with projected lineups, use the measured spread between projected and actual score gaps
-    return cdf((ma - mb) / (mu ? WIN.lineupSd : Math.sqrt(p[a].sd ** 2 + p[b].sd ** 2)));
+    return cdf((ma - mb) / (mu ? WIN.lineupSd : Math.max(1e-6, Math.sqrt(p[a].sd ** 2 + p[b].sd ** 2))));
   }
 
   // Standings order with Sleeper's division rule: every division winner makes the playoffs, even
@@ -647,10 +655,11 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
       sched.push({ wk, games: Object.values(by).filter((x) => x.length === 2) });
     }
     const pcount = cfgLeague.playoff_teams || 6;
+    const { rounds: nRounds, byes: nByes } = bracketShape(pcount);
     const res = {};
     teams.forEach((t) => (res[t.id] = { playoff: 0, bye: 0, title: 0, wins: 0, seedSum: 0 }));
     const path = track
-      ? { seed: Array(teams.length + 1).fill(0), r1Play: 0, r1Win: 0, r2: 0, final: 0, title: 0, opp: { 1: {}, 2: {}, 3: {} }, byWins: {}, games: {}, tie: { n: 0, made: 0 } }
+      ? { seed: Array(teams.length + 1).fill(0), r1Play: 0, r1Win: 0, r2: 0, final: 0, title: 0, opp: { 1: {}, 2: {}, 3: {}, 4: {} }, byWins: {}, games: {}, tie: { n: 0, made: 0 } }
       : null;
     // meanAdj[id] is a weekly shift: one number for every week, or { week: points } (trades, byes)
     const adj = (id, wk) => {
@@ -663,7 +672,7 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
     // league's scoring average. ROSTER_WEIGHT is a judgment; two seasons are too few to fit it.
     const lm = avg(teams.map((t) => prof[t.id].mean));
     const rosterRel = (rosterRelCache ||= {});
-    if (!rosterRel.done) for (let wk = W + 1; wk <= cfgLeague.playoff_week_start + 2; wk++) {
+    if (!rosterRel.done) for (let wk = W + 1; wk <= (snap.meta.playoffWeeks?.length ? Math.max(...snap.meta.playoffWeeks) : cfgLeague.playoff_week_start + 2); wk++) {
       if (wk > W + 1 && !hasAhead) break;
       const tot = {};
       for (const t of teams) {
@@ -712,7 +721,7 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
         res[id].wins += w[id];
         res[id].seedSum += idx + 1;
         if (idx < pcount) res[id].playoff++;
-        if (idx < 2) res[id].bye++;
+        if (idx < nByes) res[id].bye++;
       });
       if (path) {
         const idx = order.indexOf(track);
@@ -756,6 +765,24 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
           if ([f1, f2].includes(track)) path.final++;
         }
         const champ = game(f1, f2, 3);
+        res[champ].title++;
+        if (path && champ === track) path.title++;
+      } else if (pcount !== 6 && pcount >= 2 && order.length >= pcount) {
+        // Any other bracket size (4, 8, ...): the top seeds sit out round 1 when the field is not a
+        // power of two, every round is highest seed left vs lowest, one round per week.
+        let alive = order.slice(0, pcount);
+        for (let round = 1; round <= nRounds; round++) {
+          if (path && alive.includes(track)) {
+            if (round === nRounds - 1) path.r2++;
+            if (round === nRounds) path.final++;
+          }
+          const sit = round === 1 ? alive.slice(0, nByes) : [];
+          const field = round === 1 ? alive.slice(nByes) : alive;
+          const next = [...sit];
+          for (let i = 0; i < field.length / 2; i++) next.push(game(field[i], field[field.length - 1 - i], round));
+          alive = next.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+        }
+        const champ = alive[0];
         res[champ].title++;
         if (path && champ === track) path.title++;
       }
@@ -1241,6 +1268,7 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null, opts =
     ownerName, chipOwner, lastName, gameFor, isBye, weekScores, posMedian, profile, dayLabel, kick,
   };
   M.mode = mode;
+  M.expertsFit = expertsFit;
   let _V = null;
   Object.defineProperty(M, 'V', { get: () => (_V ||= buildValues(M)) });
   return M;
