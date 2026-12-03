@@ -1,4 +1,5 @@
 import { esc, n1, n0, signed } from '../util.js';
+import { leagueFormat, playoffSpan } from '../format.js';
 import { card, table, playerName, statusChip, callBadge, bar, secondOpinionBtn, marketCredit } from '../ui.js';
 
 const POS = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'DEF'];
@@ -18,22 +19,27 @@ function findByName(M, text) {
 
 function rankingsBody(M, ui) {
   const q = (ui.q || '').toLowerCase();
-  const rows = M.V.rows
+  const dyn = M.mode === 'dynasty';
+  const rows = (dyn ? [...M.V.rows].sort((a, b) => b.dyn - a.dyn) : M.V.rows)
     .filter((r) => (ui.pos === 'ALL' || r.pos === ui.pos) && M.snap.players[r.pid])
     .filter((r) => (ui.owner === 'ALL' ? true : ui.owner === 'FA' ? M.P(r.pid).own == null : ui.owner === 'MINE' ? M.P(r.pid).own === M.me.id : M.P(r.pid).own != null))
     .filter((r) => !q || M.P(r.pid).n.toLowerCase().includes(q))
     .slice(0, 60);
   const mkt = !!M.V.marketSource();
   const out = table(
-    ['#', 'Player', 'Value', ...(mkt ? ['Market'] : []), 'Trend', 'Experts ROS', 'Pos rank', 'PPG est.', 'This week', 'Games left', 'ROS pts', 'ADP'],
+    ['#', 'Player', ...(dyn ? ['Dynasty', 'Age', 'This season'] : ['Value']), ...(mkt ? ['Market'] : []), 'Trend', 'Experts ROS', 'Pos rank', 'PPG est.', 'This week', 'Games left', 'ROS pts', 'ADP'],
     rows.map((r) => {
       const p = M.P(r.pid);
       const s = M.V.signal(r.pid);
       const trend = !s ? '<span class="dim">–</span>' : `<span class="chip ${s.tag === 'Sell' ? 'chip-amber' : s.tag === 'Buy' ? 'chip-fa' : ''}" title="${esc(s.why)}">${s.tag}</span>`;
       const rr = M.V.rosRank(r.pid);
       const mv = M.V.market(r.pid);
-      const mcell = mv == null ? '<span class="dim">–</span>' : `<span class="num ${Math.abs(mv - r.value) >= 15 ? (mv > r.value ? 'pos-num' : 'neg-num') : ''}" title="What managers pay for him in real Sleeper trades (0-100). Green: the market pays more than the site's value (a sell); red: less (a buy).">${n1(mv)}</span>`;
-      return [`<span class="num">${r.rank}</span>`, playerName(M, r.pid, { owner: true }), `<span class="num"><b>${n1(r.value)}</b></span> ${bar(r.value / 100)}`, ...(mkt ? [mcell] : []), trend, rr ? `<span class="num">${p.pos}${Math.round(rr)}</span>` : '<span class="dim">–</span>', `<span class="num">${p.pos}${r.posRank}</span>`, `<span class="num">${n1(r.ppg)}</span>`, `<span class="num">${p.avail === 'bye' ? 'bye' : n1(p.proj)}</span>`, `<span class="num">${n1(r.games)}</span>`, `<span class="num">${n0(r.ros)}</span>`, `<span class="num dim">${p.adp ? n0(p.adp[0]) : '–'}</span>`];
+      const own = dyn ? r.dyn : r.value;
+      const mcell = mv == null ? '<span class="dim">–</span>' : `<span class="num ${Math.abs(mv - own) >= 15 ? (mv > own ? 'pos-num' : 'neg-num') : ''}" title="What managers pay for him in real Sleeper trades (0-100). Green: the market pays more than the site's value (a sell); red: less (a buy).">${n1(mv)}</span>`;
+      const valCells = dyn
+        ? [`<span class="num"><b>${n1(r.dyn)}</b></span> ${bar(r.dyn / 100)}`, `<span class="num">${p.age ?? '–'}</span>`, `<span class="num dim">${n1(r.value)}</span>`]
+        : [`<span class="num"><b>${n1(r.value)}</b></span> ${bar(r.value / 100)}`];
+      return [`<span class="num">${dyn ? M.V.dynRank(r.pid) : r.rank}</span>`, playerName(M, r.pid, { owner: true }), ...valCells, ...(mkt ? [mcell] : []), trend, rr ? `<span class="num">${p.pos}${Math.round(rr)}</span>` : '<span class="dim">–</span>', `<span class="num">${p.pos}${r.posRank}</span>`, `<span class="num">${n1(r.ppg)}</span>`, `<span class="num">${p.avail === 'bye' ? 'bye' : n1(p.proj)}</span>`, `<span class="num">${n1(r.games)}</span>`, `<span class="num">${n0(r.ros)}</span>`, `<span class="num dim">${p.adp ? n0(p.adp[0]) : '–'}</span>`];
     }),
     { empty: 'No players match.' },
   );
@@ -44,7 +50,9 @@ function compareBody(M, ui) {
   const ids = ui.sel.filter((id) => M.snap.players[id]);
   if (ids.length < 2) return `<p class="empty">Add at least two players above to compare them side by side.</p>`;
   const rowsDef = [
-    ['League-adjusted value', (id) => M.V.value(id), (v) => n1(v), 'hi'],
+    ['League-adjusted value (rest of season)', (id) => M.V.value(id), (v) => n1(v), 'hi'],
+    ['Dynasty value (+ next 3 seasons)', (id) => M.V.dyn(id), (v) => n1(v), 'hi'],
+    ['Age', (id) => M.P(id).age ?? null, (v) => String(v), null],
     ['Overall rank', (id) => M.V.rank(id), (v) => '#' + v, 'lo'],
     ['Position rank', (id) => M.V.posRank(id), (v, id) => M.P(id).pos + v, 'lo'],
     ['Points per game (est.)', (id) => M.V.ppg(id), n1, 'hi'],
@@ -121,6 +129,8 @@ function nearestPlayer(M, value) {
   return best;
 }
 function keepersBody(M) {
+  const F = leagueFormat(M);
+  if (!F.keepers) return `<div class="callout"><b>This league keeps no players</b>It is a redraft league: every roster starts over at next year's draft, so keeper and pick values don't apply. Rest-of-season value (Rankings) is the one that matters.</div>`;
   const n = M.L.settings.max_keepers || 1;
   const mine = keeperRows(M, M.me);
   const top = mine[0];
@@ -162,11 +172,12 @@ export function render(M, ctx) {
   const ui = (ctx.ui.values ||= { tab: 'rank', pos: 'ALL', owner: 'ALL', q: '', sel: [], ss: [null, null] });
   const opts = searchable(M).slice(0, 400).map((p) => `<option value="${esc(p.n)}"></option>`).join('');
   const tabs = [['rank', 'Rankings'], ['compare', 'Compare players'], ['ss', 'Start / Sit'], ['keep', 'Keepers & picks']];
-  const intro = `<details class="how"><summary>How league-adjusted value works</summary><ul><li><b>Points per game</b> blends this week's projection (35%), last 3 games (35%) and the season average (30%), scored with <b>your league's exact scoring</b>.</li><li><b>Games left</b> counts every remaining week through the title game, minus byes; playoff weeks count 60% since only some teams get there.</li><li><b>Health</b> discounts IR (50%), Out (85%), Doubtful (92%) and Questionable (97%) — a heuristic, not a medical estimate.</li><li><b>Replacement level</b> is the best player left after all 10 teams fill QB, 2 RB, 2 WR, TE, 2 FLEX, K and DEF: QB ${n1(M.V.rep.QB)}, RB ${n1(M.V.rep.RB)}, WR ${n1(M.V.rep.WR)}, TE ${n1(M.V.rep.TE)} points a game. Value is points above that line, scaled so the top player is 100.</li></ul></details>`;
+  const F = leagueFormat(M);
+  const intro = `<details class="how"><summary>How league-adjusted value works</summary><ul><li><b>Scoring:</b> every stat line is scored with this league's rules (${esc(F.scoring)}).</li><li><b>Points per game</b> starts from recent results (last 3 games and season average, half each once he has 4 games) shrunk toward Sleeper's projection for small samples, with 35% kept on the projection; then half of it is replaced by what his usage (targets, air yards, carries, red-zone work) normally scores, and at RB/WR/TE it is blended with the experts' rest-of-season rank where that was more accurate in the backtest.</li><li><b>Games left</b> counts every remaining week through Week ${M.V.finalWeek}, minus byes; playoff weeks count 1.5× times each team's own playoff odds.</li><li><b>Health</b> is the share of remaining games players with his status and missed-game streak actually played (backtest E11).</li><li><b>Replacement level</b> is the best player left after all ${F.teams} teams fill ${esc(F.slots)}: QB ${n1(M.V.rep.QB)}, RB ${n1(M.V.rep.RB)}, WR ${n1(M.V.rep.WR)}, TE ${n1(M.V.rep.TE)} points a game${F.superflex ? ' (superflex pushes QB replacement down the list, which is why quarterbacks rank higher here)' : ''}. Value is points above that line, scaled so the top player is 100.</li>${M.mode === 'dynasty' ? '<li><b>Dynasty mode</b> adds the next three seasons: each later season keeps the share of value players of his position and age kept the next year in this league (E15), a fifth less per year of waiting; first- and second-year players do not regress; the trade market\'s dynasty value gets 30% where it loads. These weights are judgment.</li>' : ''}</ul></details>`;
   const head = `<div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${ui.tab === k ? 'active' : ''}" data-vtab="${k}">${l}</button>`).join('')}</div><datalist id="plist">${opts}</datalist>`;
   let body = '';
   if (ui.tab === 'rank') {
-    body = card('League-adjusted rankings', `<div class="btn-row" style="margin-bottom:10px">${POS.map((p) => `<button class="tab ${ui.pos === p ? 'active' : ''}" data-vpos="${p}">${p}</button>`).join('')}<span style="flex:1"></span>${[['ALL', 'Everyone'], ['MINE', 'Mine'], ['FA', 'Free agents'], ['ROSTERED', 'Rostered']].map(([k, l]) => `<button class="tab ${ui.owner === k ? 'active' : ''}" data-vown="${k}">${l}</button>`).join('')}<input id="vq" type="search" placeholder="Search player…" value="${esc(ui.q)}" style="background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;color:var(--text);min-width:170px" aria-label="Search players" /></div><div id="rk">${rankingsBody(M, ui)}</div>${intro}`, { cls: 'flush', sub: 'Value = points above replacement over the rest of the season, adjusted for byes and health' });
+    body = card('League-adjusted rankings', `<div class="btn-row" style="margin-bottom:10px">${POS.map((p) => `<button class="tab ${ui.pos === p ? 'active' : ''}" data-vpos="${p}">${p}</button>`).join('')}<span style="flex:1"></span>${[['ALL', 'Everyone'], ['MINE', 'Mine'], ['FA', 'Free agents'], ['ROSTERED', 'Rostered']].map(([k, l]) => `<button class="tab ${ui.owner === k ? 'active' : ''}" data-vown="${k}">${l}</button>`).join('')}<input id="vq" type="search" placeholder="Search player…" value="${esc(ui.q)}" style="background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;color:var(--text);min-width:170px" aria-label="Search players" /></div><div id="rk">${rankingsBody(M, ui)}</div>${intro}`, { cls: 'flush', sub: M.mode === 'dynasty' ? 'Dynasty mode: this season\'s value plus the next three seasons (each kept at the rate players of that position and age kept value in this league, a fifth less per year), 30% trade market where loaded' : 'Redraft mode: value = points above replacement over the rest of the season, adjusted for byes and health' });
   } else if (ui.tab === 'compare') {
     body = card('Compare players', `<div class="btn-row" style="margin-bottom:12px"><input id="cmpIn" list="plist" placeholder="Type a player and press Enter…" style="background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 10px;color:var(--text);min-width:260px" aria-label="Add player to compare" /><button class="btn" id="cmpAdd">Add</button>${ui.sel.length ? '<button class="btn btn-ghost" id="cmpClear">Clear</button>' : ''}<button class="btn btn-ghost" id="cmpMine">Add my QB / FLEX options</button></div>${compareBody(M, ui)}`, { cls: '', sub: 'Up to 4 players, best number in each row highlighted' });
   } else if (ui.tab === 'keep') {

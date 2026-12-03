@@ -2,6 +2,7 @@ import { esc, n1, signed, fmtKick, avg } from '../util.js';
 import { card, table, playerName, callBadge, problemList, statusChip, spark, secondOpinionBtn } from '../ui.js';
 import { matchupFor } from '../matchup.js';
 import { WIND } from '../fitted.js';
+import { challengeBtn } from './challengebox.js';
 
 export function oppCell(p, M = null) {
   if (p.avail === 'bye') return `<span class="chip chip-bye">BYE</span>`;
@@ -59,6 +60,7 @@ export function usageCell(p) {
 
 export function render(M, ctx) {
   const l = M.lineup(M.me);
+  const optSlots = l.opt.slots.filter((s) => s.pid);
   const swaps = M.swaps();
   const probs = M.problems().filter((p) => p.sev !== 'info' && (p.tab === 'lineup' || p.tab === 'injuries'));
   const postureTxt = {
@@ -70,7 +72,7 @@ export function render(M, ctx) {
   const curRows = l.cur.map((s) => {
     if (!s.pid) return `<tr class="empty-slot"><td><span class="slot">${s.slot}</span></td><td colspan="6"><b style="color:var(--red)">EMPTY — you are leaving points on the table</b></td></tr>`;
     const p = M.P(s.pid);
-    return `<tr><td><span class="slot">${s.slot}</span></td><td>${playerName(M, s.pid)}</td><td>${oppCell(p, M)}</td><td>${kickCell(p)}</td><td class="num"><b>${n1(M.val(s.pid))}</b>${sourcesTxt(p)}${p.avail === 'out' ? '<div class="dim" style="font-size:11px">counts 0 — out</div>' : p.avail === 'q' ? '<div class="dim" style="font-size:11px">if he plays</div>' : ''}</td><td class="num">${rangeCell(p)}</td><td>${usageCell(p)}</td></tr>`;
+    return `<tr><td><span class="slot">${s.slot}</span></td><td>${playerName(M, s.pid)}${optSlots.some((o) => o.pid === s.pid) ? `<div>${challengeBtn('start', s.pid, '', 'What about someone else?')}</div>` : ''}</td><td>${oppCell(p, M)}</td><td>${kickCell(p)}</td><td class="num"><b>${n1(M.val(s.pid))}</b>${sourcesTxt(p)}${p.avail === 'out' ? '<div class="dim" style="font-size:11px">counts 0 — out</div>' : p.avail === 'q' ? '<div class="dim" style="font-size:11px">if he plays</div>' : ''}</td><td class="num">${rangeCell(p)}</td><td>${usageCell(p)}</td></tr>`;
   });
   const curTable = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Slot</th><th>Player</th><th>Opponent</th><th>Kickoff</th><th class="r">Proj</th><th class="r">Usual range</th><th>Last 6 · usage</th></tr></thead><tbody>${curRows.join('')}</tbody><tfoot><tr><td colspan="4" class="muted" style="padding:9px 12px">Lineup as set in Sleeper</td><td class="num" style="padding:9px 12px"><b>${n1(l.curTotal)}</b></td><td colspan="2"></td></tr></tfoot></table></div>`;
 
@@ -85,7 +87,7 @@ export function render(M, ctx) {
       keep ? `<span class="muted">${playerName(M, s.start, { status: true })}</span>` : b ? playerName(M, s.bench) : '<span class="dim">— empty slot</span>',
       `<span class="num ${s.gap > 0 ? 'pos-num' : ''}">${s.empty ? '+' + n1(val(M, s.start)) : signed(s.gap)}</span>`,
       callBadge(keep ? 'Toss-up · keep' : s.call, s.band),
-      `<span class="muted">${esc(s.note)}</span>${tb}`,
+      `<span class="muted">${esc(s.note)}</span>${tb}${s.bench ? `<div style="margin-top:4px">${challengeBtn('start', keep ? s.bench : s.start, keep ? s.start : s.bench, 'Challenge')}</div>` : ''}`,
     ];
   });
   const changes = swaps.length
@@ -105,9 +107,13 @@ export function render(M, ctx) {
         .join('')
     : '';
 
+  // "What about him instead?": each bench player against the starter he would replace in the
+  // site's best lineup (the lowest-projected starter in a slot he can fill)
+  const replaces = (id) => optSlots.filter((s) => M.slotEligible(s.slot, M.P(id).pos)).sort((a, b) => M.val(a.pid) - M.val(b.pid))[0]?.pid || null;
   const benchRows = l.bench.map((id) => {
     const p = M.P(id);
-    return [playerName(M, id), oppCell(p, M), kickCell(p), `<span class="num">${n1(M.val(id))}</span>${sourcesTxt(p)}`, rangeCell(p), usageCell(p)];
+    const vs = replaces(id);
+    return [`${playerName(M, id)}${vs && p.avail !== 'bye' ? `<div>${challengeBtn('start', vs, id, `Start him over ${M.P(vs).n.split(' ').slice(-1)[0]}?`)}</div>` : ''}`, oppCell(p, M), kickCell(p), `<span class="num">${n1(M.val(id))}</span>${sourcesTxt(p)}`, rangeCell(p), usageCell(p)];
   });
 
   const delta = l.opt.total - l.curTotal;

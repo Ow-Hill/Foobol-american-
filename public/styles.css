@@ -448,3 +448,45 @@ canvas.recap.vertical { max-width: 380px; }
 .advs { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 2px; }
 .advs .adv { font-family: var(--mono); font-size: 12px; color: var(--text); background: #121a24; border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; }
 .advs .adv small { font-family: inherit; color: var(--muted); margin-right: 4px; font-size: 10.5px; }
+.viewas[hidden] { display: none; }
+.dh-switch { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }
+.dh-switch label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: inherit; font-weight: 600; }
+.dh-switch select { max-width: 160px; }
+/* league + team + mode selects share the top bar with the clocks: keep the clocks from overlapping */
+.clock { overflow: hidden; }
+.clock small, .clock b { overflow: hidden; text-overflow: ellipsis; }
+#leagueSelect { max-width: 150px; }
+#modeSelect { max-width: 100px; }
+@media (max-width: 1600px) { .viewas .vl { display: none; } .top-mid .clock:nth-child(n+3) { display: none; } }
+@media (max-width: 1250px) { .top-mid .clock:nth-child(n+2) { display: none; } }
+
+/* Challenge dialog: your pick vs the site's */
+.ch-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 40px); padding: 0; border: 1px solid var(--line2); border-radius: 14px; background: var(--panel); color: var(--text); box-shadow: 0 20px 60px #000a; }
+.ch-dlg::backdrop { background: #0009; }
+.ch-body { padding: 16px 18px 18px; }
+.ch-h { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.ch-h h2 { margin: 0 0 2px; font-size: 18px; }
+.ch-h p { margin: 0; font-size: 13px; }
+.ch-ask { display: grid; gap: 6px; margin: 12px 0; }
+.ch-ask .input { width: 100%; box-sizing: border-box; }
+.ch-sug { display: flex; flex-wrap: wrap; gap: 6px; }
+.ch-vs { margin-top: 6px; }
+.ch-tbl th[scope="row"] { text-align: left; font-weight: 600; color: var(--muted); font-size: 12.5px; }
+.ch-tbl td { font-variant-numeric: tabular-nums; }
+.ch-edge { color: var(--green); font-weight: 700; }
+.ch-sub { font-size: 13px; margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.ch-flips { margin: 0; padding-left: 18px; font-size: 13.5px; }
+.ch-flips li { margin: 3px 0; }
+#chReason { width: 100%; box-sizing: border-box; resize: vertical; }
+.btn.ch-on { border-color: var(--green); color: var(--green); }
+.ch-btn { margin-left: 6px; }
+@media (max-width: 560px) {
+  .ch-body { padding: 12px; }
+  .ch-vs .big { font-size: 28px; }
+  .ch-tbl th[scope="row"] .dim { display: none; }
+}
+.ch-tbl { table-layout: fixed; }
+.ch-tbl thead th:first-child, .ch-tbl th[scope="row"] { width: 42%; }
+.ch-tbl th[scope="row"] { text-transform: none; letter-spacing: 0; white-space: normal; font-size: 12.5px; }
+.ch-tbl thead th { white-space: normal; overflow-wrap: anywhere; }
+.ch-tbl td { overflow-wrap: anywhere; }

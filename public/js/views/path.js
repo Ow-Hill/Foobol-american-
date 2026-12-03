@@ -1,6 +1,7 @@
 import { esc, n1, pct, sum, signed } from '../util.js';
 import { card, table, bar } from '../ui.js';
 import { rooting, scout, BLOCK_MIN } from '../playoffs.js';
+import { bracketShape } from '../format.js';
 
 function compute(M) {
   if (M._path) return M._path;
@@ -38,26 +39,30 @@ export function render(M, ctx) {
   const p = base.path;
   const n = base.n;
   const pcount = M.L.settings.playoff_teams;
-  const rounds = M.L.settings.playoff_week_start;
+  const rounds = M.L.settings.playoff_week_start; // first playoff week
+  // this league's bracket: how many rounds, how many seeds sit out round 1
+  const B = bracketShape(pcount);
+  const rName = (rd) => (rd === B.rounds ? 'Championship' : rd === B.rounds - 1 ? 'Semifinal' : rd === 1 && B.byes ? 'Wild card' : 'Quarterfinal');
+  const byeSeeds = B.byes ? `seeds 1–${B.byes}` : null;
 
-  const seedRows = p.seed.slice(1, pcount + 1).map((c, i) => `<div class="fullbar" style="display:grid;grid-template-columns:90px 1fr 52px;gap:10px;align-items:center;margin-bottom:6px"><span class="muted">#${i + 1} seed${i < 2 ? ' · bye' : ''}</span>${bar(c / n, i < 2 ? '' : 'blue')}<span class="num">${pct(c / n)}</span></div>`).join('');
+  const seedRows = p.seed.slice(1, pcount + 1).map((c, i) => `<div class="fullbar" style="display:grid;grid-template-columns:90px 1fr 52px;gap:10px;align-items:center;margin-bottom:6px"><span class="muted">#${i + 1} seed${i < B.byes ? ' · bye' : ''}</span>${bar(c / n, i < B.byes ? '' : 'blue')}<span class="num">${pct(c / n)}</span></div>`).join('');
   const missPct = 1 - sum(p.seed.slice(1, pcount + 1)) / n;
   const bracket = table(
     ['Stage', 'Chance', 'Detail'],
     [
       ['Make the playoffs', `<span class="num"><b>${pct(r.playoff)}</b></span>`, `Top ${pcount} of ${M.teams.length}`],
-      ['Win the wild-card round', `<span class="num"><b>${pct(p.r1Play ? p.r1Win / n : 0)}</b></span>`, p.r1Play ? `You play it in ${pct(p.r1Play / n)} of seasons and win ${pct(p.r1Win / p.r1Play)} of those` : 'Only seeds 3–6 play it'],
-      ['Reach the semifinal', `<span class="num"><b>${pct(p.r2 / n)}</b></span>`, `Week ${rounds + 1} — seeds 1–2 start here on a bye`],
-      ['Reach the championship', `<span class="num"><b>${pct(p.final / n)}</b></span>`, `Week ${rounds + 2}`],
+      ...(B.rounds >= 3 ? [[`Win the ${rName(1).toLowerCase()} round`, `<span class="num"><b>${pct(p.r1Play ? p.r1Win / n : 0)}</b></span>`, p.r1Play ? `You play it in ${pct(p.r1Play / n)} of seasons and win ${pct(p.r1Win / p.r1Play)} of those` : byeSeeds ? `Only seeds ${B.byes + 1}–${pcount} play it` : 'Not played yet']] : []),
+      ...(B.rounds >= 2 ? [['Reach the semifinal', `<span class="num"><b>${pct(p.r2 / n)}</b></span>`, `Week ${rounds + B.rounds - 2}${byeSeeds && B.rounds === 2 + 1 ? ` — ${byeSeeds} start here on a bye` : ''}`]] : []),
+      ['Reach the championship', `<span class="num"><b>${pct(p.final / n)}</b></span>`, `Week ${rounds + B.rounds - 1}`],
       ['Win the title', `<span class="num"><b>${pct(p.title / n)}</b></span>`, `League-best is ${esc(M.teams.slice().sort((a, b) => base.res[b.id].title - base.res[a.id].title)[0].owner)} at ${pct(Math.max(...M.teams.map((t) => base.res[t.id].title)))}`],
     ],
   );
-  const roundNames = { 1: `Wild card (Week ${rounds})`, 2: `Semifinal (Week ${rounds + 1})`, 3: `Championship (Week ${rounds + 2})` };
-  const oppTables = [1, 2, 3]
+  const roundNames = Object.fromEntries(Array.from({ length: B.rounds }, (_, i) => [i + 1, `${rName(i + 1)} (Week ${rounds + i})`]));
+  const oppTables = Array.from({ length: B.rounds }, (_, i) => i + 1)
     .map((rd) => {
-      const total = Object.values(p.opp[rd]).reduce((a, b) => a + b, 0);
+      const total = Object.values(p.opp[rd] || {}).reduce((a, b) => a + b, 0);
       if (!total) return '';
-      const list = Object.entries(p.opp[rd]).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      const list = Object.entries(p.opp[rd] || {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
       return `<div style="margin-bottom:12px"><h3 class="dimh">${roundNames[rd]} <span class="dim" style="text-transform:none;letter-spacing:0">· in ${pct(total / n)} of seasons</span></h3>${list.map(([rid, c]) => `<div style="display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:4px 0"><span><b>${esc(M.teamBy[rid].owner)}</b> <span class="dim">${M.teamBy[rid].w}-${M.teamBy[rid].l}</span></span><span class="num">${pct(c / total)}</span><span class="num muted" title="Your chance to beat them">you win ${pct(M.winProb(me.id, Number(rid)))}</span></div>`).join('')}</div>`;
     })
     .join('');
@@ -75,13 +80,13 @@ export function render(M, ctx) {
   const scoutCard = scoutingCard(M, sc);
 
   return `<div class="page-h"><div><h1>Playoff path</h1><p>${esc(me.name.trim())}: ${pct(r.playoff)} to make it, ${pct(p.title / n)} to win it all. Seeds, likely opponents, and your win chance in every game left.</p></div></div>
-  <div class="kpis" style="margin-bottom:14px"><div class="kpi"><small>Make playoffs</small><b>${pct(r.playoff)}</b><span>${me.w}-${me.l} · avg final ${n1(r.wins)} wins</span></div><div class="kpi"><small>First-round bye</small><b>${pct(r.bye)}</b><span>top 2 seeds</span></div><div class="kpi"><small>Reach the final</small><b>${pct(p.final / n)}</b><span>Week ${rounds + 2}</span></div><div class="kpi"><small>Title odds</small><b>${pct(p.title / n)}</b><span>${exp ? `${n1(exp)} expected wins from ${remaining.length} games` : ''}</span></div></div>
+  <div class="kpis" style="margin-bottom:14px"><div class="kpi"><small>Make playoffs</small><b>${pct(r.playoff)}</b><span>${me.w}-${me.l} · avg final ${n1(r.wins)} wins</span></div>${B.byes ? `<div class="kpi"><small>First-round bye</small><b>${pct(r.bye)}</b><span>top ${B.byes} seed${B.byes === 1 ? '' : 's'}</span></div>` : ''}<div class="kpi"><small>Reach the final</small><b>${pct(p.final / n)}</b><span>Week ${rounds + B.rounds - 1}</span></div><div class="kpi"><small>Title odds</small><b>${pct(p.title / n)}</b><span>${exp ? `${n1(exp)} expected wins from ${remaining.length} games` : ''}</span></div></div>
   <div class="stack"><div class="grid g2">${card('Where you finish', seedRows + `<div class="fullbar" style="display:grid;grid-template-columns:90px 1fr 52px;gap:10px;align-items:center;margin-top:8px"><span class="muted">Miss</span>${bar(missPct, 'red')}<span class="num">${pct(missPct)}</span></div>`, { sub: 'Final seed after the regular season' })}${card('Bracket odds', bracket, { cls: 'flush' })}</div>
   <div class="grid g2">${card('Likely opponents', oppTables || '<p class="empty">No bracket paths in the simulation.</p>', { sub: 'Who you meet, given you get that far' })}${card('Games left', sched + `<p class="note">Win chance is the normal-curve odds from each team's scoring average and spread; this week uses your projected lineups instead.</p>`, { cls: 'flush' })}</div>
   <div class="grid g2">${card('What you need', needTbl, { cls: 'flush', sub: 'Playoff chance by final regular-season win total' })}${card('What-if scenarios', scenTbl, { cls: 'flush', sub: 'Odds if you pin the result of upcoming games' })}</div>
   ${rootCard}
   ${scoutCard}</div>
-  <details class="how"><summary>How this is calculated</summary><ul><li>${base.n.toLocaleString()} simulated seasons of the real remaining schedule; each team's score blends its season scoring with its current roster's projected best lineup for that week (injuries, byes and pickups count). No future roster moves are assumed.</li><li>Bracket assumption: 6 teams, seeds 1–2 on a bye; 3v6 and 4v5 in the wild card; seed 1 plays the 4/5 winner and seed 2 the 3/6 winner. Every division winner makes the playoffs (Sleeper's rule); seeds follow wins, then points.</li><li>Pinning a result keeps the scoring noise but flips the winner if the draw disagrees — an approximation of the conditional odds.</li></ul></details>`;
+  <details class="how"><summary>How this is calculated</summary><ul><li>${base.n.toLocaleString()} simulated seasons of the real remaining schedule; each team's score blends its season scoring with its current roster's projected best lineup for that week (injuries, byes and pickups count). No future roster moves are assumed.</li><li>Bracket assumption: ${pcount === 6 ? '6 teams, seeds 1–2 on a bye; 3v6 and 4v5 in the wild card; seed 1 plays the 4/5 winner and seed 2 the 3/6 winner.' : `${pcount} teams${B.byes ? `, ${byeSeeds} on a bye` : ''}; the best remaining seed plays the worst each round.`} Every division winner makes the playoffs (Sleeper's rule); seeds follow wins, then points.</li><li>Pinning a result keeps the scoring noise but flips the winner if the draw disagrees — an approximation of the conditional odds.</li></ul></details>`;
 }
 
 // exported for the Live page

@@ -1,7 +1,7 @@
 // Live draft guide page: follows any Sleeper draft (league or mock) and recommends picks as it goes.
 // Data: /api/draft/* (lib/draftlive.js). Logic: draftguide.js. Runs on the home computer, since
 // Sleeper is only reachable from there.
-import { buildDraftValues, recommend, ownerAt, slotAt, currentPick, ridOfPick, survive, grades, botPick, practicePick, rng, picksOf, DRAFT_BLEND, CAMP } from './draftguide.js';
+import { buildDraftValues, applyMode, recommend, ownerAt, slotAt, currentPick, ridOfPick, survive, grades, botPick, practicePick, rng, picksOf, DRAFT_BLEND, CAMP } from './draftguide.js';
 import { fmtMetric } from './advstats.js';
 
 const $ = (s) => document.querySelector(s);
@@ -57,6 +57,17 @@ function practiceForm() {
     <label class="muted">Your slot <select id="pfM"><option value="0">Random</option>${Array.from({ length: 14 }, (_, i) => `<option>${i + 1}</option>`).join('')}</select></label>
     <button class="btn" type="submit">Start practice draft</button></form></div></section>`;
 }
+// Redraft or dynasty: the toggle in the status bar, remembered per draft. Default: the mode the
+// main site uses for this league, else the draft's own format (a dynasty league or dynasty mock).
+function modeOf(board) {
+  const saved = store.get('draftmode.' + board.draft.id) || (board.league ? store.get('mode.' + board.league.id) : null);
+  return saved === 'dynasty' || saved === 'redraft' ? saved : board.dynasty ? 'dynasty' : 'redraft';
+}
+function valuesFor(board) {
+  applyMode(board, board.mode || modeOf(board));
+  return buildDraftValues(board, S.news);
+}
+
 function wirePracticeForm() {
   $('#pf')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -72,7 +83,7 @@ async function startPractice(id, slot, fromBoard = null) {
     const board = fromBoard ? { ...fromBoard, draft: { ...fromBoard.draft, name: 'Practice: ' + fromBoard.draft.name }, names: {}, slotToRoster: null, practice: true } : await api('/api/draft/board?id=' + id);
     S.board = board;
     S.id = fromBoard ? fromBoard.draft.id : id;
-    S.V = buildDraftValues(board, S.news);
+    S.V = valuesFor(board);
   } catch (err) {
     $('#body').innerHTML = `<p class="err">Could not set up the practice draft: ${esc(err.message)}</p>`;
     return;
@@ -145,7 +156,7 @@ async function follow(id, me) {
     const [board, live] = await Promise.all([api('/api/draft/board?id=' + S.id), api('/api/draft/live?id=' + S.id)]);
     S.board = board;
     S.live = live;
-    S.V = buildDraftValues(board, S.news);
+    S.V = valuesFor(board);
   } catch (err) {
     $('#body').innerHTML = `<p class="err">Could not load that draft: ${esc(err.message)}</p>${footer()}`;
     return;
@@ -221,7 +232,7 @@ async function loadNews() {
     S.news = r.items || {};
     S.trending = r.trending || {};
     S.newsInfo = r;
-    S.V = buildDraftValues(S.board, S.news);
+    S.V = valuesFor(S.board);
     render();
     // the first run fetches in the background: ask again shortly for the rest
     if (r.missing > 0 && Date.now() - (S.firstNews ||= Date.now()) < 5 * 60 * 1000) setTimeout(loadNews, 20000);
@@ -256,7 +267,8 @@ function render() {
     <div><small>${esc(B.draft.name)}${String(B.draft.name).includes(B.draft.season) ? '' : ' · ' + esc(B.draft.season)}</small><span class="big">${onClock ? "You're on the clock" : live.status === 'complete' ? 'Draft finished' : live.status === 'pre_draft' ? 'Not started yet' : now ? `Pick ${now} (${rp.round}.${String(((now - 1) % order.teams) + 1).padStart(2, '0')})` : '–'}</span></div>
     ${now && !onClock && live.status !== 'complete' ? `<div><small>On the clock</small><b>${esc(nameOfRid(clockRid))}</b></div>` : ''}
     ${rec && rec.target && !onClock ? `<div><small>Your next pick</small><b>#${rec.target}</b> <span class="muted">${rec.target - now} pick${rec.target - now === 1 ? '' : 's'} away</span></div>` : ''}
-    <div><small>Format</small>${order.teams} teams · ${order.rounds} rounds · ${esc(order.type)}${order.reversal ? ` (reversal round ${order.reversal})` : ''}${B.dynasty ? ' · dynasty' : ''}</div>
+    <div><small>Format</small>${order.teams} teams · ${order.rounds} rounds · ${esc(order.type)}${order.reversal ? ` (reversal round ${order.reversal})` : ''}</div>
+    <div><small>Values</small><select id="dMode" title="Redraft: this season only, redraft ADP. Dynasty: next three seasons through the age curve, dynasty ADP, rookies lean on dynasty ADP"><option value="redraft" ${B.mode !== 'dynasty' ? 'selected' : ''}>Redraft</option><option value="dynasty" ${B.mode === 'dynasty' ? 'selected' : ''}>Dynasty</option></select></div>
     ${P ? `<div><small>You are</small><b>Slot ${S.me}</b></div>` : `<div><small>${noOrder ? 'Your slot (order not set yet)' : 'You are'}</small><select id="me"><option value="">Choose your team</option>${teamOptions().map((t) => `<option value="${t.rid}" ${t.rid === me ? 'selected' : ''}>${esc(t.name)} (slot ${t.slot})</option>`).join('')}</select></div>`}
     ${!P && live.status === 'drafting' && live.timer ? `<div><small>Pick clock</small><b id="pclock">${clockText(live)}</b></div>` : ''}
     <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="muted" id="fresh">${freshText(live)}</span>
@@ -394,7 +406,7 @@ function detail(pid) {
   }).join('');
   const lines = [
     `<b>${n1(r.value)}</b> value · #${r.rank} overall · ${r.pos}${r.posRank} · tier ${r.tier}${r.adp ? ` · ADP ${Math.round(r.adp)}` : ''}${r.dollars ? ` · $${r.dollars}` : ''}`,
-    `${n1(r.ppg)} points a game × ${n1(r.games)} games${r.health < 1 ? ` (health ${Math.round(r.health * 100)}%)` : ''}${r.camp.net ? ` · camp ${r.camp.net > 0 ? '+' : ''}${Math.round(r.camp.net * 100)}%` : ''}${r.dyn !== 1 ? ` · dynasty age ${r.dyn > 1 ? '+' : ''}${Math.round((r.dyn - 1) * 100)}%` : ''}`,
+    `${n1(r.ppg)} points a game × ${n1(r.games)} games${r.health < 1 ? ` (health ${Math.round(r.health * 100)}%)` : ''}${r.camp.net ? ` · camp ${r.camp.net > 0 ? '+' : ''}${Math.round(r.camp.net * 100)}%` : ''}${Math.round((r.dyn - 1) * 100) !== 0 ? ` · dynasty age ${r.dyn > 1 ? '+' : ''}${Math.round((r.dyn - 1) * 100)}%` : ''}`,
     [p.team ? `Team ${p.team}` : 'No team', p.age ? `age ${p.age}` : '', p.exp != null ? (p.exp === 0 ? 'rookie' : `${p.exp} yrs in the NFL`) : '', p.depth ? `depth chart ${p.dpos || r.pos}${p.depth}` : ''].filter(Boolean).join(' · '),
   ];
   if (p.inj) lines.push(`<span class="camp-down">Sleeper: ${esc(p.inj)}${p.body ? ` (${esc(p.body)})` : ''}</span>${p.note ? ` ${esc(p.note)}` : ''}`);
@@ -445,7 +457,7 @@ function gradesCard(live) {
 
 function footer() {
   const b = S.board;
-  const src = b ? `Built ${new Date(b.builtAt).toLocaleTimeString()} from ${b.sources.projections} Sleeper ${b.sources.season} projections and ${b.sources.lastSeason} player seasons from ${b.sources.lastSeasonYear}${b.sources.projections ? '' : ' (no projections posted yet: values lean on last season and ADP)'}. ADP column: ${esc((b.adpKeys || [])[0] || '–')}.` : '';
+  const src = b ? `Built ${new Date(b.builtAt).toLocaleTimeString()} from ${b.sources.projections} Sleeper ${b.sources.season} projections and ${b.sources.lastSeason} player seasons from ${b.sources.lastSeasonYear}${b.sources.projections ? '' : ' (no projections posted yet: values lean on last season and ADP)'}. ADP: ${b.mode === 'dynasty' ? 'Sleeper dynasty ADP where posted, else ' + esc((b.adpKeys || []).find((k) => !/dynasty/.test(k)) || '–') : esc((b.adpKeys || []).find((k) => !/dynasty/.test(k)) || '–')}.` : '';
   const news = S.newsInfo ? ` Camp and preseason headlines: ${Object.values(S.news).filter((x) => x.length).length} players with news in the last 3 weeks${S.newsInfo.missing ? `, ${S.newsInfo.missing} still loading` : ''}.` : '';
   return `<p class="dg-foot">${src}${news} How it ranks: value is points per game (projection ${Math.round(DRAFT_BLEND.same.proj * 100)}%, last season's volume ${Math.round(DRAFT_BLEND.same.usage * 100)}%, last season's results ${Math.round(DRAFT_BLEND.same.last * 100)}%) × games × health, above replacement for this draft's lineup and team count, on the site's 0-100 scale. Camp news moves points per game by ${Math.round(CAMP.cap[0] * 100)}% to +${Math.round(CAMP.cap[1] * 100)}%. The blend, camp nudges, ADP spread and roster-need weights are judgment and not backtested yet; the volume model is the backtested one the waiver scanner uses. Sleeper data is free for personal use.</p>`;
 }
@@ -498,6 +510,13 @@ function wire() {
     S.practice = null;
     history.replaceState(null, '', location.pathname);
     start();
+  });
+  $('#dMode')?.addEventListener('change', (e) => {
+    const m = e.target.value === 'dynasty' ? 'dynasty' : 'redraft';
+    store.set('draftmode.' + S.board.draft.id, m);
+    S.board.mode = m;
+    S.V = valuesFor(S.board);
+    render();
   });
   $('#pFast')?.addEventListener('click', () => ((S.practice.fast = !S.practice.fast), render(), runBots()));
 }

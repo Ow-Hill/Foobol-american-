@@ -106,11 +106,26 @@ export const XP = {
   WR: { b0: -0.09, tgt: 0.667, air: 0.175, rzTgt: 1.188, att: 1.351 },
   TE: { b0: 0.21, tgt: 0.806, air: 0.168, rzTgt: 1.732 },
 };
+// XP was fitted in this league's scoring: full PPR, 4-point passing TDs, no TE premium. Another
+// league's scoring shifts what a target or a pass attempt is worth: a target by the extra reception
+// points times how often that position catches one (2025 catch rates), a pass attempt by the extra
+// TD points times the league-wide TD rate per attempt (about 4.5%). Set once per model build.
+export const XP_BASE = { rec: 1, pass_td: 4 };
+export const CATCH_RATE = { RB: 0.77, WR: 0.64, TE: 0.7 };
+let xpAdj = { RB: {}, WR: {}, TE: {}, QB: {} };
+export function setScoring(sc) {
+  const s = sc || {};
+  const rec = s.rec ?? XP_BASE.rec;
+  const bonus = { RB: s.bonus_rec_rb || 0, WR: s.bonus_rec_wr || 0, TE: s.bonus_rec_te || 0 };
+  xpAdj = { QB: { passAtt: ((s.pass_td ?? XP_BASE.pass_td) - XP_BASE.pass_td) * 0.045 }, RB: {}, WR: {}, TE: {} };
+  for (const pos of ['RB', 'WR', 'TE']) xpAdj[pos].tgt = (rec - XP_BASE.rec + bonus[pos]) * CATCH_RATE[pos];
+}
 export function xpGame(pos, h) {
   const m = XP[pos];
   if (!m || !h) return null;
+  const adj = xpAdj[pos] || {};
   let v = m.b0;
-  for (const k in m) if (k !== 'b0') v += m[k] * (h[k] || 0);
+  for (const k in m) if (k !== 'b0') v += (m[k] + (adj[k] || 0)) * (h[k] || 0);
   return Math.max(0, v);
 }
 // E11: rest-of-season points per game. Half the old value blend, half volume-based, beat the old blend

@@ -1,9 +1,13 @@
 import { esc, n1, n0, pct, ord, signed, fmtDay, fmtDayTime, copyText } from '../util.js';
+import { leagueFormat, playoffSpan } from '../format.js';
 import { card, table, playerName, bar } from '../ui.js';
 
 function verdictFor(M, o) {
-  if (o.playoff >= 0.6) return ['good', 'Contending — buy', 'Spend depth and picks to turn bench pieces into starters. Check Weeks 15–17 slates before you pay.'];
-  if (o.playoff < 0.3 && M.W >= 10) return ['bad', 'Playoff odds are low — consider selling', 'Move veterans with good Week 15–17 value for picks and keepers.'];
+  const F = leagueFormat(M);
+  const span = playoffSpan(F);
+  const future = F.keepers ? (F.keepers === 'all' ? 'picks and young players' : 'picks and keepers') : 'whatever helps most this week';
+  if (o.playoff >= 0.6) return ['good', 'Contending — buy', `Spend depth${F.keepers ? ' and picks' : ''} to turn bench pieces into starters. Check ${span} slates before you pay.`];
+  if (o.playoff < 0.3 && M.W >= 10) return ['bad', 'Playoff odds are low — consider selling', F.keepers ? `Move veterans with good ${span} value for ${future}.` : `This league keeps nobody, so selling only helps a rival: play out the season and look for upside on waivers.`];
   if (o.playoff < 0.3) return ['warn', 'Long shot — decide by Week 10', 'Odds under ~30% by Week 10 is the signal to sell for picks.'];
   return ['warn', 'On the bubble', 'Win-now moves that cost little (waivers, streamers, small 2-for-1s) beat big swings.'];
 }
@@ -189,7 +193,7 @@ export function render(M, ctx) {
   ];
   const deadlineList = [
     `<b>Odds check:</b> ${esc(v[1].toLowerCase())}. ${esc(v[2])}`,
-    `<b>Schedule check:</b> see the playoff slate below — sell bad Weeks 15–17 slates, buy good ones.`,
+    `<b>Schedule check:</b> see the playoff slate below — sell bad ${playoffSpan(leagueFormat(M))} slates, buy good ones.`,
     `<b>Consolidate:</b> run the Trade lab on each 2-for-1 that turns bench depth into a starter, and move the spare QB.`,
     M.deadlineAt && !M.deadlinePassed ? `<b>Timing:</b> offers need to be accepted by about ${esc(fmtDayTime(M.acceptBy))}, the end of the deadline week's last game (confirm in Sleeper).` : '<b>Timing:</b> the deadline has passed.',
   ];
@@ -198,9 +202,9 @@ export function render(M, ctx) {
   const gibbsCuff = l.active.filter((id) => M.P(id).pos === 'RB' && (M.P(id).ppg || 0) >= 12).map((id) => ({ id, cuffs: M.nextManUp(id) }));
   const prepList = [
     `<b>Weeks 12–14:</b> trim depth that can't help in the playoffs; keep handcuffs for your starting backs${gibbsCuff.length ? ` (${gibbsCuff.map((g) => `${esc(M.P(g.id).n)}: ${g.cuffs[0] ? esc(g.cuffs[0].n) + ' — ' + esc(g.cuffs[0].ownerLabel) : 'no clear backup'}`).join('; ')})` : ''}.`,
-    `<b>Defense:</b> pre-add DSTs with soft Week 15–17 slates before rivals do. This league pays +10 for a shutout and −4 at 35+ points allowed, so opponent scoring matters more than sacks.`,
-    `<b>Kicker:</b> distance bonuses (4/5/6 for 40+/50+/60+) favor long-range kickers in domes or calm weather.`,
-    `<b>Weeks 15–17:</b> run the Lineup tab every week; start the best projections (picking by floor or ceiling did no better in the backtest).`,
+    `<b>Defense:</b> pre-add DSTs with soft ${playoffSpan(leagueFormat(M))} slates before rivals do.${leagueFormat(M).def.text ? ` This league pays ${leagueFormat(M).def.text}${leagueFormat(M).def.pointsAllowedMatters ? ', so opponent scoring matters more than sacks' : ''}.` : ''}`,
+    leagueFormat(M).k.text ? `<b>Kicker:</b> this league pays ${leagueFormat(M).k.text}${leagueFormat(M).k.longBonus ? ', so long-range kickers in domes or calm weather earn more' : ''}.` : `<b>Kicker:</b> stream by matchup and weather.`,
+    `<b>${playoffSpan(leagueFormat(M))}:</b> run the Lineup tab every week; start the best projections (picking by floor or ceiling did no better in the backtest).`,
   ];
 
   const checkins = table(
@@ -218,11 +222,11 @@ export function render(M, ctx) {
   return `
     <div class="page-h"><div><h1>Season</h1><p>Zoom out: where you stand, how last week went, and what to do before ${M.deadlinePassed ? '' : `the Week ${M.deadlineWeek} deadline and `}the Week ${M.L.settings.playoff_week_start} playoffs.</p></div></div>
     <div class="grid g2" style="margin-bottom:14px">
-      <div class="callout ${v[0]}"><b>${esc(v[1])}</b>${esc(v[2])}<div class="dim" style="margin-top:6px">${pct(o.playoff)} to make the playoffs · ${pct(o.bye)} for a bye · ${pct(o.title)} to win it all · ${weeksLeft} regular-season games left</div></div>
+      <div class="callout ${v[0]}"><b>${esc(v[1])}</b>${esc(v[2])}<div class="dim" style="margin-top:6px">${pct(o.playoff)} to make the playoffs · ${leagueFormat(M).playoff.byes ? `${pct(o.bye)} for a bye · ` : ''}${pct(o.title)} to win it all · ${weeksLeft} regular-season games left</div></div>
       <div class="callout"><b>${me.w}-${me.l}, ${ord([...M.teams].sort((a, b) => b.w - a.w || b.pf - a.pf).findIndex((t) => t.id === me.id) + 1)} of ${M.teams.length} — ${ord([...M.teams].sort((a, b) => b.pf - a.pf).findIndex((t) => t.id === me.id) + 1)} in points scored</b>${n0(me.pp - me.pf)} points were left on the bench (${n1((me.pf / me.pp) * 100)}% lineup efficiency). ${me.pf > me.pa ? 'You have scored more than your opponents have — the record is running behind the points.' : ''}</div>
     </div>
     <div class="stack">
-      ${card('Playoff odds', table(['Team', 'Record', 'Points', 'Make playoffs', 'Bye', 'Title', 'Avg wins'], oddsRows, { cls: '' }) + `<details class="how"><summary>How these odds work — and where they're wrong</summary><ul><li>This site's own simulation: ${sim.n.toLocaleString()} seasons of the real remaining schedule. This week uses each team's projected best lineup. Later weeks blend each team's season scoring (recent weeks weighted a bit more, pulled toward the league average) half and half with its current roster's best lineup for that week, so injuries, byes, pickups and trades count.</li><li>Every division winner makes the playoffs, even behind a wild card on record (Sleeper's rule); seeds then follow wins, then points. Your commissioner can override seeding in Sleeper.</li><li>Title odds assume a 6-team bracket with the top 2 seeds on a bye. They are not Down Field's numbers and won't match them.</li><li>Treat anything within a few points of percentage as noise.</li></ul></details>`, { cls: 'flush', sub: `Top ${M.L.settings.playoff_teams} make the playoffs; top 2 get byes` })}
+      ${card('Playoff odds', table(['Team', 'Record', 'Points', 'Make playoffs', 'Bye', 'Title', 'Avg wins'], oddsRows, { cls: '' }) + `<details class="how"><summary>How these odds work — and where they're wrong</summary><ul><li>This site's own simulation: ${sim.n.toLocaleString()} seasons of the real remaining schedule. This week uses each team's projected best lineup. Later weeks blend each team's season scoring (recent weeks weighted a bit more, pulled toward the league average) half and half with its current roster's best lineup for that week, so injuries, byes, pickups and trades count.</li><li>Every division winner makes the playoffs, even behind a wild card on record (Sleeper's rule); seeds then follow wins, then points. Your commissioner can override seeding in Sleeper.</li><li>Title odds assume a 6-team bracket with the top 2 seeds on a bye. They are not Down Field's numbers and won't match them.</li><li>Treat anything within a few points of percentage as noise.</li></ul></details>`, { cls: 'flush', sub: `Top ${M.L.settings.playoff_teams} make the playoffs${leagueFormat(M).playoff.byes ? `; top ${leagueFormat(M).playoff.byes} get${leagueFormat(M).playoff.byes === 1 ? 's a bye' : ' byes'}` : ''}` })}
       <div class="grid g2">
         ${card(`Week ${M.W - 1} review`, reviewBlock(M), { cls: 'flush', sub: 'Final scores and points left on each bench' })}
         ${card('Your lineup efficiency, week by week', effChart(M), { sub: 'Best possible lineup vs what you started — uses actual points, so it grades decisions only by results; a worse outcome alone isn\u2019t a bad decision' })}

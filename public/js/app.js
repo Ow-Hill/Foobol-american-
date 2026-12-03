@@ -12,6 +12,7 @@ import * as values from './views/values.js';
 import * as finder from './views/finder.js';
 import * as offseason from './views/offseason.js';
 import * as path from './views/path.js';
+import * as mustwin from './views/mustwin.js';
 import * as report from './views/report.js';
 import * as historian from './views/historian.js';
 import * as recap from './views/recap.js';
@@ -23,10 +24,12 @@ import * as managers from './views/managers.js';
 import * as draft from './views/draft.js';
 import * as track from './views/track.js';
 import * as liveView from './views/live.js';
+import { openChallenge } from './views/challengebox.js';
 
 const ROUTES = [
   { section: 'This week' },
   { id: 'briefing', label: 'Briefing', ico: '◉', mod: briefing },
+  { id: 'mustwin', label: 'Must-win', ico: '‼', mod: mustwin },
   { id: 'lineup', label: 'Lineup', ico: '▤', mod: lineup },
   { id: 'live', label: 'Live', ico: '◎', mod: liveView },
   { id: 'injuries', label: 'Injuries', ico: '✚', mod: injuries },
@@ -76,7 +79,11 @@ function saveNavState(open) {
   try { localStorage.setItem('nav.open', JSON.stringify(open)); } catch {}
 }
 
-const state = { hist: null, HM: null, histAt: 0, snap: null, M: null, rosterId: null, route: 'briefing', ui: {}, loading: false, lastFetch: 0, navBuilt: false, navOpen: loadNavState() };
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+};
+const state = { leagues: null, leagueId: new URLSearchParams(location.search).get('league') || store.get('league') || null, mode: null, hist: null, HM: null, histAt: 0, snap: null, M: null, rosterId: null, route: 'briefing', ui: {}, loading: false, lastFetch: 0, navBuilt: false, navOpen: loadNavState() };
 const $ = (s) => document.querySelector(s);
 const viewEl = $('#view');
 
@@ -90,9 +97,25 @@ async function load(fresh = false) {
   state.loading = true;
   $('#refresh').disabled = true;
   try {
-    const res = await fetch('/api/snapshot' + (fresh ? '?fresh=1' : ''));
+    loadLeagues();
+    const q = new URLSearchParams();
+    if (state.leagueId) q.set('league', state.leagueId);
+    if (fresh) q.set('fresh', '1');
+    const want = state.leagueId;
+    const qs = q.toString();
+    const res = await fetch('/api/snapshot' + (qs ? '?' + qs : ''));
+    if (res.status === 404 && state.leagueId) {
+      // a league that left the list: fall back to the home league
+      state.leagueId = null;
+      store.set('league', '');
+      state.loading = false;
+      return load(fresh);
+    }
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
-    state.snap = await res.json();
+    const snap = await res.json();
+    if (want !== state.leagueId) return; // switched league while this was loading
+    state.snap = snap;
+    state.mode = modeFor(snap);
     state.lastFetch = Date.now();
     setTz(state.snap.meta.tz);
     if (state.rosterId == null || !state.snap.teams.some((t) => t.id === state.rosterId)) state.rosterId = state.snap.meta.defaultRosterId;
@@ -110,9 +133,12 @@ async function load(fresh = false) {
 async function loadHistory() {
   if (state.hist && Date.now() - state.histAt < 120000) return;
   try {
-    const res = await fetch('/api/history');
+    const want = state.leagueId;
+    const res = await fetch('/api/history' + (want ? '?league=' + encodeURIComponent(want) : ''));
     if (!res.ok) throw new Error(res.statusText);
-    state.hist = await res.json();
+    const hist = await res.json();
+    if (want !== state.leagueId || !state.snap) return;
+    state.hist = hist;
     state.histAt = Date.now();
     state.HM = buildHist(state.hist, state.snap);
     rebuild();
@@ -121,8 +147,38 @@ async function loadHistory() {
   }
 }
 
+// ---------- leagues and valuation mode ----------
+// Redraft: a player is worth what he scores the rest of this season. Dynasty: this season plus the
+// next three, through the age curve. Default from the league's Sleeper type (dynasty -> dynasty,
+// redraft and keeper -> redraft); the header toggle overrides it per league, remembered here.
+function modeFor(snap) {
+  const saved = store.get('mode.' + snap.meta.leagueId);
+  if (saved === 'redraft' || saved === 'dynasty') return saved;
+  return Number(snap.league.settings?.type) === 2 ? 'dynasty' : 'redraft';
+}
+let leaguesAt = 0;
+async function loadLeagues() {
+  if (state.leagues && Date.now() - leaguesAt < 10 * 60 * 1000) return;
+  leaguesAt = Date.now();
+  try {
+    const r = await fetch('/api/leagues');
+    if (!r.ok) return;
+    const j = await r.json();
+    state.leagues = j.leagues || [];
+    state.homeLeague = j.home;
+    if (state.snap) renderChrome();
+  } catch {}
+}
+function switchLeague(id) {
+  state.leagueId = id === state.homeLeague ? null : id;
+  store.set('league', state.leagueId || '');
+  Object.assign(state, { snap: null, M: null, hist: null, HM: null, histAt: 0, rosterId: null, ui: {}, navBuilt: false });
+  viewEl.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading that league from Sleeper…</p></div>';
+  load();
+}
+
 function rebuild() {
-  state.M = buildModel(state.snap, state.rosterId, Date.now(), state.hist);
+  state.M = buildModel(state.snap, state.rosterId, Date.now(), state.hist, { mode: state.mode });
   renderChrome();
   renderView();
 }
@@ -143,7 +199,7 @@ function buildNavOnce() {
     if (state.navOpen[slug] === undefined) state.navOpen[slug] = defaultOpen[slug] ?? false;
   }
 
-  nav.innerHTML = `<div class="drawer-head"><b>${esc(state.snap.league.name)}</b><span>${state.snap.meta.season} season</span><span class="dh-as"></span></div>` + GROUPS.map((g) => {
+  nav.innerHTML = `<div class="drawer-head"><b>${esc(state.snap.league.name)}</b><span>${state.snap.meta.season} season</span><span class="dh-as"></span><div class="dh-switch"></div></div>` + GROUPS.map((g) => {
     const slug = groupSlug(g.section);
     const open = state.navOpen[slug];
     const groupId = `nav-group-${slug}`;
@@ -157,8 +213,8 @@ function buildNavOnce() {
       </div>`;
   }).join('') + `<div class="foot">Advice only.</div>`;
 
-  // Group toggle handler
-  nav.addEventListener('click', (e) => {
+  // Group toggle handler (once: the nav is rebuilt when the league changes)
+  if (!nav.dataset.wired) nav.addEventListener('click', (e) => {
     const btn = e.target.closest('.nav-group');
     if (!btn) return;
     const slug = btn.dataset.group;
@@ -170,6 +226,7 @@ function buildNavOnce() {
     saveNavState(state.navOpen);
   });
 
+  nav.dataset.wired = '1';
   state.navBuilt = true;
 }
 
@@ -213,12 +270,32 @@ function updateNavBadges() {
 function renderChrome() {
   const { snap, M } = state;
   $('#leagueName').textContent = snap.league.name + ' · ' + snap.meta.season;
+  const ls = $('#leagueSelect');
+  const list = (state.leagues || []).slice();
+  if (!list.some((l) => l.id === snap.meta.leagueId)) list.unshift({ id: snap.meta.leagueId, name: snap.league.name });
+  ls.innerHTML = list.map((l) => `<option value="${esc(l.id)}" ${l.id === snap.meta.leagueId ? 'selected' : ''}>${esc(l.name || 'League ' + l.id)}${l.type ? ' · ' + esc(l.type) : ''}</option>`).join('');
+  ls.closest('label').hidden = list.length < 2;
+  const ms = $('#modeSelect');
+  ms.value = state.mode;
+  ms.title = state.mode === 'dynasty'
+    ? 'Dynasty: values count this season plus the next three (age curve), trades and drops protect young players, the draft guide uses dynasty ADP'
+    : 'Redraft: values count the rest of this season only; age does not matter';
+  document.body.dataset.mode = state.mode;
   const sel = $('#teamSelect');
   sel.innerHTML = snap.teams.map((t) => `<option value="${t.id}" ${t.id === state.rosterId ? 'selected' : ''}>${esc(t.owner)}${t.isMe ? ' (you)' : ''}</option>`).join('');
   buildNavOnce();
   updateNavBadges();
+  // phones hide the header selects: the same three live at the top of the menu drawer
+  const sw = document.querySelector('#nav .dh-switch');
+  if (sw) {
+    const opt = (el) => el.innerHTML;
+    sw.innerHTML = `${list.length > 1 ? `<label>League <select data-sw="league">${opt(ls)}</select></label>` : ''}<label>Team <select data-sw="team">${opt($('#teamSelect'))}</select></label><label>Mode <select data-sw="mode">${opt(ms)}</select></label>`;
+    sw.querySelector('[data-sw="league"]')?.querySelectorAll('option').forEach((o) => (o.selected = o.value === snap.meta.leagueId));
+    sw.querySelector('[data-sw="team"]').value = String(state.rosterId);
+    sw.querySelector('[data-sw="mode"]').value = state.mode;
+  }
   const dhAs = document.querySelector('#nav .drawer-head .dh-as');
-  if (dhAs) dhAs.textContent = 'Viewing as · ' + M.ownerName(M.me.id);
+  if (dhAs) dhAs.textContent = 'Viewing as · ' + M.ownerName(M.me.id) + ' · ' + state.mode;
   $('#sleeperLink').href = 'https://sleeper.com/leagues/' + snap.meta.leagueId;
   const crit = M.problems().filter((p) => p.sev === 'critical').length;
   document.title = (crit ? `(${crit}) ` : '') + 'Roster Monitor · ' + snap.league.name;
@@ -258,11 +335,24 @@ function renderView() {
   const stale = meta.staleSince
     ? `<div class="callout warn" role="status" style="margin-bottom:14px"><b>Showing saved data from ${esc(ago(meta.staleSince, Date.now()))}</b>Live league data could not be loaded (${esc(meta.staleReason || 'source unavailable')}). Statuses, lineups and news may have changed since — refresh before acting.</div>`
     : '';
-  viewEl.innerHTML = stale + route.mod.render(M, ctx);
+  const over = M.weekOver
+    ? `<div class="callout bad" role="status" style="margin-bottom:14px"><b>This data is for Week ${M.W}, and every Week ${M.W} game is over</b>${meta.staleSince ? `It is saved data: Week ${M.W + 1} lineups, pickups and odds are not loaded yet. Refresh on a computer that can reach Sleeper before acting.` : `Sleeper still lists Week ${M.W} as the current week. Lineup and pickup advice moves to Week ${M.W + 1} as soon as Sleeper does; refresh then.`}</div>`
+    : '';
+  viewEl.innerHTML = stale + over + route.mod.render(M, ctx);
   route.mod.mount?.(viewEl, M, ctx);
   updateNavActive();
   document.querySelector('#nav a.active')?.scrollIntoView({ block: 'nearest' });
   window.scrollTo(0, scroll);
+}
+
+// Save a choice made in the Challenge dialog; returns the re-scored record.
+async function postChallenge(body) {
+  const q = state.leagueId ? '?league=' + encodeURIComponent(state.leagueId) : '';
+  const res = await fetch('/api/challenges' + q, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || res.statusText);
+  if (state.snap) state.snap.challengeRecord = j.record;
+  return j.record;
 }
 
 function go(id) {
@@ -322,11 +412,31 @@ document.addEventListener('click', (e) => {
     return copyText(sh.dataset.share, sh);
   }
   if (e.target.closest('[data-print]')) return window.print();
+  const ch = e.target.closest('[data-challenge]');
+  if (ch && state.M) {
+    e.preventDefault();
+    return openChallenge(state.M, ch.dataset.challenge, { post: postChallenge, onRecord: () => state.route === 'track' && renderView() });
+  }
   if (e.target.closest('[data-act="retry"]')) return load();
 });
 $('#refresh').addEventListener('click', () => load(true));
 $('#teamSelect').addEventListener('change', (e) => {
   state.rosterId = Number(e.target.value);
+  state.ui = {};
+  rebuild();
+});
+$('#leagueSelect').addEventListener('change', (e) => switchLeague(e.target.value));
+document.addEventListener('change', (e) => {
+  const sw = e.target.closest?.('[data-sw]');
+  if (!sw) return;
+  const target = { league: '#leagueSelect', team: '#teamSelect', mode: '#modeSelect' }[sw.dataset.sw];
+  const el = $(target);
+  el.value = sw.value;
+  el.dispatchEvent(new Event('change'));
+});
+$('#modeSelect').addEventListener('change', (e) => {
+  state.mode = e.target.value === 'dynasty' ? 'dynasty' : 'redraft';
+  if (state.snap) store.set('mode.' + state.snap.meta.leagueId, state.mode);
   state.ui = {};
   rebuild();
 });

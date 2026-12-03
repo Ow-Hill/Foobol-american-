@@ -9,8 +9,10 @@ const { buildHistory } = require('./lib/history');
 const { playerNews: fetchPlayerNews } = require('./lib/playernews');
 const { checkAlerts, refreshDue } = require('./lib/alerts');
 const { recordCalls } = require('./lib/calls');
+const { recordChallenge, removeChallenge, scoreChallenges } = require('./lib/challenges');
 const { makeAuth } = require('./lib/auth');
 const draftLive = require('./lib/draftlive');
+const { listLeagues, mergeLeagues, configFor } = require('./lib/leagues');
 const auth = makeAuth();
 
 const PUBLIC = path.join(__dirname, 'public');
@@ -23,23 +25,38 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-// Last good snapshot on disk: if Sleeper or ESPN is down at start-up, serve it with a
-// staleness banner instead of a blank site.
-const LAST_FILE = path.join(__dirname, 'data', 'snapshot-last.json');
+// One store per league: the home league (config.json leagueId) plus any other league on the
+// list from lib/leagues.js. Alerts, the calls log and background refreshes stay on the home league.
+const DATA = path.join(__dirname, 'data');
 const LAST_EVERY = 5 * 60 * 1000;
-let lastSaved = 0;
-function saveLast(s) {
-  if (Date.now() - lastSaved < LAST_EVERY) return;
-  lastSaved = Date.now();
+const stores = new Map();
+function store(lc) {
+  let st = stores.get(lc.leagueId);
+  if (!st) {
+    const home = lc.leagueId === cfg.leagueId;
+    st = {
+      lc, home,
+      // Last good snapshot on disk: if Sleeper or ESPN is down at start-up, serve it with a
+      // staleness banner instead of a blank site.
+      lastFile: path.join(DATA, home ? 'snapshot-last.json' : `snapshot-last-${lc.leagueId}.json`),
+      lastSaved: 0, lastForce: 0, snap: null, snapAt: 0, inflight: null, hist: null, histAt: 0, histInflight: null,
+    };
+    stores.set(lc.leagueId, st);
+  }
+  return st;
+}
+function saveLast(st, s) {
+  if (Date.now() - st.lastSaved < LAST_EVERY) return;
+  st.lastSaved = Date.now();
   fs.promises
-    .mkdir(path.dirname(LAST_FILE), { recursive: true })
-    .then(() => fs.promises.writeFile(LAST_FILE + '.tmp', JSON.stringify(s)))
-    .then(() => fs.promises.rename(LAST_FILE + '.tmp', LAST_FILE))
+    .mkdir(DATA, { recursive: true })
+    .then(() => fs.promises.writeFile(st.lastFile + '.tmp', JSON.stringify(s)))
+    .then(() => fs.promises.rename(st.lastFile + '.tmp', st.lastFile))
     .catch((e) => console.warn('Could not save last snapshot:', e.message));
 }
-async function loadLast(reason) {
+async function loadLast(st, reason) {
   try {
-    const s = JSON.parse(await fs.promises.readFile(LAST_FILE, 'utf8'));
+    const s = JSON.parse(await fs.promises.readFile(st.lastFile, 'utf8'));
     s.meta = { ...s.meta, staleSince: s.meta.builtAt, staleReason: reason };
     return s;
   } catch {
@@ -47,55 +64,106 @@ async function loadLast(reason) {
   }
 }
 
-let lastForce = 0;
-let snap = null;
-let snapAt = 0;
-let inflight = null;
-let hist = null;
-let histAt = 0;
-let histInflight = null;
 const newsHits = new Map();
 let newsWindow = [];
 
-async function getSnapshot(force) {
-  if (force && Date.now() - lastForce > 15000) {
-    lastForce = Date.now();
-    S.clearCache();
-    snapAt = 0;
+// The league list is cached for 10 minutes; a league id not on it gets a 404.
+let leagueList = null;
+let leagueListAt = 0;
+async function leagues() {
+  if (!leagueList || Date.now() - leagueListAt > 10 * 60 * 1000) {
+    leagueList = await listLeagues(cfg).catch(() => leagueList || mergeLeagues({ homeId: cfg.leagueId, homeRosterId: cfg.defaultRosterId, configured: cfg.leagues || [] }));
+    leagueListAt = Date.now();
   }
-  if (snap && Date.now() - snapAt < 45000) return snap;
-  if (inflight) return inflight;
-  inflight = buildSnapshot()
+  return leagueList;
+}
+async function leagueCfg(url) {
+  const id = String(url.searchParams.get('league') || '').replace(/\D/g, '');
+  if (!id || id === cfg.leagueId) return cfg;
+  let lc = configFor(cfg, await leagues(), id);
+  if (!lc && leagueList) {
+    leagueListAt = 0; // maybe a league joined since the list was cached
+    lc = configFor(cfg, await leagues(), id);
+  }
+  return lc;
+}
+
+async function getSnapshot(force, lc = cfg) {
+  const st = store(lc);
+  if (force && Date.now() - st.lastForce > 15000) {
+    st.lastForce = Date.now();
+    S.clearCache();
+    st.snapAt = 0;
+  }
+  if (st.snap && Date.now() - st.snapAt < 45000) return st.snap;
+  if (st.inflight) return st.inflight;
+  st.inflight = buildSnapshot(lc)
     .then(async (s) => {
       // the site's own lineup calls, logged and scored (never allowed to break the build)
-      s.callsRecord = await recordCalls(s, cfg.defaultRosterId).catch(() => null);
-      snap = s;
-      snapAt = Date.now();
-      saveLast(s);
+      if (st.home) s.callsRecord = await recordCalls(s, cfg.defaultRosterId).catch(() => null);
+      // your challenges to the site's advice, scored the same way (Track record page)
+      try {
+        s.challengeRecord = scoreChallenges(s, lc.leagueId);
+      } catch {}
+      st.snap = s;
+      st.snapAt = Date.now();
+      saveLast(st, s);
       // Fire and forget: alerting must never slow or break the page.
-      checkAlerts(s, cfg.alerts).then((r) => r.sent && console.log(`Sent ${r.sent} alert(s)`)).catch(() => {});
+      if (st.home) checkAlerts(s, cfg.alerts).then((r) => r.sent && console.log(`Sent ${r.sent} alert(s)`)).catch(() => {});
       return s;
     })
     .catch(async (err) => {
       const reason = /fetch failed|ENOTFOUND|ECONNRE|ETIMEDOUT|abort/i.test(String(err.message || err))
         ? 'Sleeper or ESPN did not answer'
         : String(err.message || err);
-      if (snap) {
+      if (st.snap) {
         // Keep serving what we have; mark it stale so the page says so.
-        snap.meta = { ...snap.meta, staleSince: snap.meta.staleSince || snap.meta.builtAt, staleReason: reason };
-        snapAt = Date.now(); // retry the live build after the normal 45s
-        return snap;
+        st.snap.meta = { ...st.snap.meta, staleSince: st.snap.meta.staleSince || st.snap.meta.builtAt, staleReason: reason };
+        st.snapAt = Date.now(); // retry the live build after the normal 45s
+        return st.snap;
       }
-      const last = await loadLast(reason);
+      const last = await loadLast(st, reason);
       if (!last) throw err;
       console.warn('Live build failed, serving last saved snapshot:', err.message);
-      snap = last;
-      snapAt = Date.now();
+      st.snap = last;
+      st.snapAt = Date.now();
       return last;
     })
-    .finally(() => (inflight = null));
-  if (snap) return snap; // serve stale while rebuilding
-  return inflight;
+    .finally(() => (st.inflight = null));
+  if (st.snap) return st.snap; // serve stale while rebuilding
+  return st.inflight;
+}
+async function getHistory(lc = cfg) {
+  const st = store(lc);
+  if (!st.hist || Date.now() - st.histAt > 5 * 60 * 1000) {
+    st.histInflight ||= buildHistory(lc).then((h) => ((st.hist = h), (st.histAt = Date.now()), h)).finally(() => (st.histInflight = null));
+    if (!st.hist) await st.histInflight;
+  }
+  return st.hist;
+}
+const homeStore = () => store(cfg);
+
+// A small JSON request body (the challenge log is the only thing the page writes).
+function readJson(req, limit = 4096) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error('too large'));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on('error', reject);
+  });
 }
 
 function send(req, res, status, body, type) {
@@ -119,20 +187,33 @@ const server = http.createServer(async (req, res) => {
   }
   const url = new URL(req.url, 'http://localhost');
   try {
-    if (url.pathname === '/api/snapshot') {
-      const s = await getSnapshot(url.searchParams.get('fresh') === '1');
-      return send(req, res, 200, JSON.stringify(s), MIME['.json']);
+    if (url.pathname === '/api/leagues') {
+      return send(req, res, 200, JSON.stringify({ home: cfg.leagueId, leagues: await leagues() }), MIME['.json']);
     }
-    if (url.pathname === '/api/history') {
-      if (!hist || Date.now() - histAt > 5 * 60 * 1000) {
-        histInflight ||= buildHistory().then((h) => ((hist = h), (histAt = Date.now()), h)).finally(() => (histInflight = null));
-        if (!hist) await histInflight;
+    if (url.pathname === '/api/snapshot' || url.pathname === '/api/history') {
+      const lc = await leagueCfg(url);
+      if (!lc) return send(req, res, 404, JSON.stringify({ error: 'That league is not on this site\'s list. Add it to "leagues" in config.json.' }), MIME['.json']);
+      const body = url.pathname === '/api/snapshot' ? await getSnapshot(url.searchParams.get('fresh') === '1', lc) : await getHistory(lc);
+      return send(req, res, 200, JSON.stringify(body), MIME['.json']);
+    }
+    if (url.pathname === '/api/challenges') {
+      const lc = await leagueCfg(url);
+      if (!lc) return send(req, res, 404, JSON.stringify({ error: 'Unknown league' }), MIME['.json']);
+      if (req.method === 'POST') {
+        const body = await readJson(req).catch(() => null);
+        if (!body) return send(req, res, 400, JSON.stringify({ error: 'Expected a small JSON body' }), MIME['.json']);
+        const r = body.remove ? removeChallenge(body, lc.leagueId) : recordChallenge(body, lc.leagueId);
+        if (r.error) return send(req, res, 400, JSON.stringify(r), MIME['.json']);
       }
-      return send(req, res, 200, JSON.stringify(hist), MIME['.json']);
+      const s = store(lc).snap || (await getSnapshot(false, lc));
+      const record = scoreChallenges(s, lc.leagueId);
+      if (store(lc).snap) store(lc).snap.challengeRecord = record;
+      return send(req, res, 200, JSON.stringify({ record }), MIME['.json']);
     }
     if (url.pathname === '/api/news') {
       const pid = url.searchParams.get('pid');
-      const s = snap || (await getSnapshot());
+      const lc = (await leagueCfg(url)) || cfg;
+      const s = store(lc).snap || (await getSnapshot(false, lc));
       // Any NFL player can be looked up, not only the snapshot's set: a backup who just got
       // the job is exactly who you search for.
       const p = s?.players?.[pid] || (pid ? (await S.slimPlayers().catch(() => ({})))[pid] : null);
@@ -164,7 +245,7 @@ const server = http.createServer(async (req, res) => {
       const r = await draftLive.handle(url, cfg);
       return send(req, res, r.status, JSON.stringify(r.body), MIME['.json']);
     }
-    if (url.pathname === '/api/health') return send(req, res, 200, JSON.stringify({ ok: true, snapshotAgeMs: snap ? Date.now() - snapAt : null }), MIME['.json']);
+    if (url.pathname === '/api/health') return send(req, res, 200, JSON.stringify({ ok: true, snapshotAgeMs: homeStore().snap ? Date.now() - homeStore().snapAt : null }), MIME['.json']);
 
     let rel = decodeURIComponent(url.pathname);
     if (rel === '/') rel = '/index.html';
@@ -188,8 +269,9 @@ server.listen(port, () => {
   // otherwise (alerts.everyMin), so injury and depth-chart changes reach your phone overnight.
   if (cfg.alerts && (cfg.alerts.ntfy || cfg.alerts.webhook)) {
     setInterval(() => {
-      if (refreshDue(snap, snapAt, Date.now(), cfg.alerts.everyMin ?? undefined)) getSnapshot().catch(() => {});
+      const h = homeStore();
+      if (refreshDue(h.snap, h.snapAt, Date.now(), cfg.alerts.everyMin ?? undefined)) getSnapshot().catch(() => {});
     }, 5 * 60000).unref();
   }
-  buildHistory().then((h) => ((hist = h), (histAt = Date.now()), console.log(`History ready: ${h.seasons.map((s) => s.season).join(', ')}`))).catch((e) => console.error('History failed:', e.message));
+  getHistory().then((h) => console.log(`History ready: ${h.seasons.map((s) => s.season).join(', ')}`)).catch((e) => console.error('History failed:', e.message));
 });

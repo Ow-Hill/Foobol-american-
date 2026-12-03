@@ -1,4 +1,5 @@
 // Offseason trades: once the deadline has passed, only next season can change hands (keeper slots
+import { leagueFormat, playoffSpan } from '../format.js';
 // and draft picks), so every deal here is valued for next season only. See keepertrade.js.
 import { esc, n1, signed, fmtDayTime } from '../util.js';
 import { card, table, playerName } from '../ui.js';
@@ -80,6 +81,7 @@ function checker(M, K, ui) {
 }
 
 export function render(M, ctx) {
+  if (!leagueFormat(M).keepers) return `<div class="page-h"><div><h1>Offseason trades</h1></div></div><div class="callout"><b>Nothing carries over in this league</b>${esc(M.L.name || 'This league')} is a redraft league with no keepers, so next season can't be traded. Trade lab and Trade finder cover deals for this season.</div>`;
   const ui = (ctx.ui.offseason ||= { partner: null, give: [], get: [] });
   const { K } = market(M);
   const mine = K.byTeam[M.me.id];

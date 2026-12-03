@@ -13,7 +13,7 @@
 // weights below are judgment, not backtested, and say so on the page.
 import { classify } from './playernews.js';
 import { advancedOf, benchUsage, XP_GAP } from './advstats.js';
-import { xpGame } from './fitted.js';
+import { xpGame, setScoring } from './fitted.js';
 
 // ---------- judgment knobs (one place, so a backtest can replace them) ----------
 export const DRAFT_BLEND = {
@@ -33,6 +33,23 @@ export const BENCH = { RB: 0.6, WR: 0.6, TE: 0.3, QB: 0.25, QB_SF: 0.6, K: 0, DE
 export const VONA_WEIGHT = 0.5;
 // Late in a draft everyone left is at or below replacement (value 0): points per game breaks the tie.
 export const PPG_TIEBREAK = 0.05;
+// Dynasty: a rookie's projection only covers his first year, often as a backup. Dynasty ADP prices
+// his whole career, so it gets half the say for rookies (judgment, not backtested).
+export const ROOKIE_DYNASTY_ADP = 0.5;
+
+// Redraft or dynasty, chosen on the page. Swaps in the matching ADP (the pool carries both, adpR
+// and adpD, from lib/draftlive.js) and turns the age curve on or off. Mutates the board so bots,
+// survival odds and the detail panel all use the same ADP.
+export function applyMode(board, mode) {
+  const dyn = mode === 'dynasty';
+  board.dynasty = dyn;
+  board.mode = dyn ? 'dynasty' : 'redraft';
+  for (const p of Object.values(board.pool)) {
+    if (!('adpBase' in p)) p.adpBase = p.adp ?? null;
+    p.adp = (dyn ? p.adpD : p.adpR) ?? p.adpBase;
+  }
+  return board;
+}
 
 const POS = ['QB', 'RB', 'WR', 'TE', 'K', 'DEF'];
 const FLEX_OK = {
@@ -179,6 +196,8 @@ export function starterSlots(slots) {
 
 // board: /api/draft/board; news: { [pid]: [headline...] } (optional)
 export function buildDraftValues(board, news = {}, now = Date.now()) {
+  // usage-based points in this draft's scoring (lib/draftlive.js scoringFor)
+  setScoring(board.scoring);
   const players = Object.values(board.pool);
   const pre = players.map((p) => ({ ...p, projPpg: p.proj && p.proj.pts > 0 ? p.proj.pts / Math.max(1, Math.min(SEASON_GAMES, p.proj.gp || SEASON_GAMES)) : 0 }));
   const prior = {};
@@ -191,6 +210,14 @@ export function buildDraftValues(board, news = {}, now = Date.now()) {
   const rows = [];
   for (const p of pre) {
     const base = ppgFor(p, { prior, curve });
+    if (board.dynasty && p.exp === 0 && p.adp && curve[p.pos]) {
+      const m = curve[p.pos](p.adp);
+      if (m > base.ppg) {
+        base.ppg = (1 - ROOKIE_DYNASTY_ADP) * base.ppg + ROOKIE_DYNASTY_ADP * m;
+        base.parts.push(['dynasty ADP (rookie)', m, ROOKIE_DYNASTY_ADP]);
+        base.rookieAdp = m;
+      }
+    }
     const camp = campSignals(news[p.id] || [], p, now);
     const health = PRESEASON_HEALTH[p.inj] ?? 1;
     const dyn = board.dynasty ? dynastyFactor(p.pos, p.age) : 1;
@@ -355,7 +382,7 @@ export function recommend(board, V, live, me, { count = 6 } = {}) {
     return { r, need, vona, there, score: score * (onClock ? 1 : there) };
   });
   cands.sort((a, b) => b.score - a.score);
-  const top = cands.slice(0, count).map((c) => ({ ...c, why: reasons(c, { V, avail, nextExp, after, target, now, fill, board }) }));
+  const top = cands.slice(0, count).map((c) => ({ ...c, why: reasons(c, { V, avail, nextExp, after, target, now, fill, board, mine }) }));
 
   // players to wait on: valuable, but likely still there next time
   const wait = after ? cands.filter((c) => c.need >= 0.6 && c.r.value >= (top[0]?.r.value || 0) * 0.5 && survive(c.r.adpOrRank, target ?? now, after) >= 0.7).slice(0, 4).map((c) => ({ r: c.r, there: survive(c.r.adpOrRank, target ?? now, after) })) : [];
@@ -371,7 +398,23 @@ export function recommend(board, V, live, me, { count = 6 } = {}) {
 function pctText(x) {
   return x >= 0.99 ? '>99%' : x <= 0.01 ? '<1%' : `${Math.round(x * 100)}%`;
 }
-function reasons(c, { V, avail, nextExp, after, target, now, fill, board }) {
+// Same-team links to players you already have: a QB with his receiver (shared touchdowns, a higher
+// ceiling in a must-win week) or the backup behind your starting back (insurance). Information only:
+// neither changes the score.
+export function links(r, mine = [], pool = {}) {
+  const out = [];
+  if (!r.team) return out;
+  for (const id of mine) {
+    const q = pool[id];
+    if (!q || q.team !== r.team || String(q.id) === String(r.pid)) continue;
+    if (r.pos === 'QB' && (q.pos === 'WR' || q.pos === 'TE')) out.push({ kind: 'stack', text: `Stacks with your ${q.pos} ${q.n} (${r.team})` });
+    else if ((r.pos === 'WR' || r.pos === 'TE') && q.pos === 'QB') out.push({ kind: 'stack', text: `Stacks with your QB ${q.n} (${r.team})` });
+    else if (r.pos === 'RB' && q.pos === 'RB' && (q.depth ?? 9) < (r.depth ?? 9)) out.push({ kind: 'cuff', text: `Handcuff: next back behind your ${q.n} (${r.team})` });
+  }
+  return out;
+}
+
+function reasons(c, { V, avail, nextExp, after, target, now, fill, board, mine = [] }) {
   const { r } = c;
   const out = [];
   out.push(`Value ${r.value.toFixed(1)} (#${r.rank} overall, ${r.pos}${r.posRank}, tier ${r.tier})`);
@@ -394,8 +437,9 @@ function reasons(c, { V, avail, nextExp, after, target, now, fill, board }) {
   const xp = r.adv?.m?.xpGap;
   if (xp && xp.v >= XP_GAP) out.push(`Scored ${xp.v.toFixed(1)} a game above what his volume supports last year: touchdown luck may fade`);
   else if (xp && xp.v <= -XP_GAP) out.push(`Scored ${(-xp.v).toFixed(1)} a game below his volume last year: room to bounce back`);
-  if (r.exp === 0 && !r.adv) out.push('Rookie: projection only, no NFL history');
-  if (board.dynasty && r.dyn !== 1) out.push(`Dynasty age curve: ${r.dyn > 1 ? '+' : ''}${Math.round((r.dyn - 1) * 100)}% at age ${r.age}`);
+  if (r.exp === 0 && !r.adv) out.push(r.base.rookieAdp ? `Rookie: dynasty ADP counts half (worth ${r.base.rookieAdp.toFixed(1)} a game on the ADP curve)` : 'Rookie: projection only, no NFL history');
+  for (const l of links(r, mine, board.pool)) out.push(l.text);
+  if (board.dynasty && Math.round((r.dyn - 1) * 100) !== 0) out.push(`Dynasty age curve: ${r.dyn > 1 ? '+' : ''}${Math.round((r.dyn - 1) * 100)}% at age ${r.age}`);
   return out;
 }
 

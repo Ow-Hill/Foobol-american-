@@ -1,6 +1,7 @@
 // Playoff tools: who to root for, scouting your playoff opponent, and the live game-day read.
 // Pure functions over the model (M) so they can be tested without a browser.
 import { WIN } from './fitted.js';
+import { bracketShape } from './format.js';
 
 const erf = (x) => {
   const t = 1 / (1 + 0.3275911 * Math.abs(x));
@@ -67,8 +68,11 @@ export function scout(M, base) {
   } else {
     const p = base.path;
     if (!p) return null;
-    // seeds 1-2 skip the wild card; scout the round you most often play first
-    round = p.r1Play >= (p.seed[1] || 0) + (p.seed[2] || 0) ? 1 : 2;
+    // the top seeds skip round 1 (2 of 6 in Sleeper's default bracket); scout the round you most often play first
+    const byes = bracketShape(M.L.settings.playoff_teams).byes;
+    let onBye = 0;
+    for (let i = 1; i <= byes; i++) onBye += p.seed[i] || 0;
+    round = p.r1Play >= onBye ? 1 : 2;
     wk = start + round - 1;
     const counts = p.opp[round] || {};
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
