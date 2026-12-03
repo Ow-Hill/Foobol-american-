@@ -121,3 +121,13 @@ test('page renders in the push and goes quiet in the playoffs', () => {
   const M2 = buildModel(league((s) => { sixTeams(s); s.meta.week = 15; s.matchups[15] = [{ rid: 1, mid: 1, pts: 0 }, { rid: 3, mid: 1, pts: 0 }]; }), 1, NOW);
   assert.match(render(M2), /regular season is over/);
 });
+
+test('week over: flagged once every game of the snapshot week is final or long started', () => {
+  assert.equal(buildModel(league(sixTeams), 1, NOW).weekOver, false, 'before kickoff');
+  const later = Date.parse('2026-11-30T12:00:00Z'); // Monday morning after the last week-10 game
+  assert.equal(buildModel(league(sixTeams), 1, later).weekOver, true, 'saved Week 10 data read after Week 10');
+  const mid = Date.parse('2026-11-29T20:00:00Z'); // Sunday afternoon, night game still to come
+  assert.equal(buildModel(league(sixTeams), 1, mid).weekOver, false);
+  const done = league((s) => { sixTeams(s); for (const g of s.schedule[10].games) g.completed = true; });
+  assert.equal(buildModel(done, 1, NOW).weekOver, true, 'ESPN marks every game final');
+});

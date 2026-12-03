@@ -54,6 +54,11 @@ function rng(seed) {
 export function buildModel(snap, rosterId, now = Date.now(), hist = null) {
   const W = snap.meta.week;
   const L = snap.league;
+  // Every game of the snapshot's week is final (or kicked off 5+ hours ago): the data is for a week
+  // that is over. Happens with a saved snapshot served while Sleeper is unreachable, or for the
+  // hours before Sleeper moves its current week on.
+  const wkGames = Object.values(snap.schedule?.[W]?.games || {});
+  const weekOver = wkGames.length > 0 && wkGames.every((g) => g.completed || g.state === 'post' || Date.parse(g.date) + 5 * 3600000 < now);
   const cfgLeague = L.settings;
   const teams = snap.teams;
   const teamBy = Object.fromEntries(teams.map((t) => [t.id, t]));
@@ -1226,7 +1231,7 @@ export function buildModel(snap, rosterId, now = Date.now(), hist = null) {
   }
 
   const M = {
-    snap, now, W, me, opp, teams, teamBy, L, slotNames, maxRoster, irSlots,
+    snap, now, W, weekOver, me, opp, teams, teamBy, L, slotNames, maxRoster, irSlots,
     P, val, solve, lineup, canStartNow, slotEligible,
     posture, margin, myOpt, oppOpt,
     swaps, startSit, tiebreakFor: tiebreak, qCall, problems, injuryRows, fallbackFor, nextManUp, irAllowed,
